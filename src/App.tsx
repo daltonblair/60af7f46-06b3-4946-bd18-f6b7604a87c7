@@ -39,6 +39,7 @@ import {
 } from './data/supabaseData';
 import { isSupabaseConfigured, supabaseClient, supabaseConfigError } from './data/supabaseClient';
 import type { DispatchData, Driver, PlowJobHistory, PlowLocation, PlowStatus } from './types';
+import { Analytics } from '@vercel/analytics/react';
 
 const STATUS_META: Record<PlowStatus, { label: string; className: string; dot: string }> = {
   unassigned: { label: 'Unassigned', className: 'bg-slate-100 text-slate-600', dot: 'bg-slate-400' },
@@ -1360,6 +1361,7 @@ function App() {
           <span>{isSupabaseConfigured ? 'Dispatch data synced with Supabase' : 'Dispatch data stored locally on this device'}</span>
         </div>
       </main>
+      <Analytics />
     </div>
   );
 }
