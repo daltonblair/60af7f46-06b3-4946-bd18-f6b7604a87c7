@@ -26,6 +26,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { formatDriverDuration, getDriverActivityLabel, getDriverTimeTotals } from './data/driverTime';
 import { createSampleData } from './data/mockData';
 import { loadDispatchData, saveDispatchData } from './data/localData';
 import { getPreviousServiceDate, getServiceDate, isEndOfServiceDay, resetCompletedLocations } from './data/dailyReset';
@@ -38,7 +39,16 @@ import {
   subscribeToDispatchChanges,
 } from './data/supabaseData';
 import { isSupabaseConfigured, supabaseClient, supabaseConfigError } from './data/supabaseClient';
-import type { DispatchData, Driver, PlowJobHistory, PlowLocation, PlowStatus } from './types';
+import type {
+  DispatchData,
+  Driver,
+  DriverActivity,
+  DriverTimeEntry,
+  DriverVehicle,
+  PlowJobHistory,
+  PlowLocation,
+  PlowStatus,
+} from './types';
 
 const STATUS_META: Record<PlowStatus, { label: string; className: string; dot: string }> = {
   unassigned: { label: 'Unassigned', className: 'bg-slate-100 text-slate-600', dot: 'bg-slate-400' },
@@ -74,6 +84,19 @@ const STATUS_FILTERS: Array<{ value: LocationFilter; label: string }> = [
   { value: 'needs_plowing', label: 'Needs Plowing' },
   { value: 'assigned', label: 'Assigned' },
   { value: 'completed', label: 'Completed' },
+];
+
+const DRIVER_ACTIVITY_OPTIONS: Array<{ value: DriverActivity; label: string }> = [
+  { value: 'traveling_to_site', label: 'Traveling to site' },
+  { value: 'plowing', label: 'Plowing' },
+  { value: 'salting', label: 'Salting' },
+];
+
+const DRIVER_VEHICLE_OPTIONS: Array<{ value: DriverVehicle; label: string }> = [
+  { value: 'skid_steer', label: 'Skid Steer' },
+  { value: 'white_truck', label: 'White Truck' },
+  { value: 'dump_truck', label: 'Dump Truck' },
+  { value: 'other', label: 'Other' },
 ];
 
 const DAILY_RESET_MARKER_KEY = 'aurora-snow-ops:last-daily-reset-date-v1';
@@ -156,6 +179,40 @@ function formatTime(value: string | null): string {
   }).format(new Date(value));
 }
 
+function formatShiftTime(value: string | null): string {
+  if (!value) return '—';
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Indiana/Indianapolis',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(new Date(value));
+}
+
+function formatShiftClock(value: string | null): string {
+  if (!value) return '—';
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Indiana/Indianapolis',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(new Date(value));
+}
+
+function formatShiftDate(value: string): string {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Indiana/Indianapolis',
+    month: 'short',
+    day: 'numeric',
+  }).format(new Date(value));
+}
+
+function getDriverVehicleLabel(entry: DriverTimeEntry): string {
+  if (!entry.vehicle) return 'Vehicle not recorded';
+  if (entry.vehicle === 'other') return entry.vehicleOther?.trim() || 'Other vehicle';
+  return DRIVER_VEHICLE_OPTIONS.find((option) => option.value === entry.vehicle)?.label ?? entry.vehicle;
+}
+
 function createJobHistoryEntry(
   location: PlowLocation,
   drivers: Driver[],
@@ -181,6 +238,7 @@ function scopeDataToDriver(data: DispatchData, driverId: string): DispatchData {
     drivers: data.drivers.filter((driver) => driver.id === driverId),
     locations: data.locations.filter((location) => location.assignedDriverId === driverId),
     history: data.history.filter((job) => job.driverId === driverId),
+    timeEntries: data.timeEntries.filter((entry) => entry.driverId === driverId),
   };
 }
 
@@ -391,7 +449,12 @@ function App() {
   const activeDrivers = viewData.drivers.filter((driver) => driver.active);
   const driverForView = isDriverAccount
     ? viewData.drivers.find((driver) => driver.id === sessionDriverId) ?? null
-    : activeDrivers.find((driver) => driver.id === driverFilterId) ?? activeDrivers[0] ?? null;
+    : activeDrivers.find((driver) => driver.id === driverFilterId) ?? null;
+  const activeTimeEntryForView = driverForView
+    ? viewData.timeEntries.find(
+        (entry) => entry.driverId === driverForView.id && entry.clockedOutAt === null,
+      ) ?? null
+    : null;
   const mapBounds = useMemo(() => getMapBounds(data.locations), [data.locations]);
   const counts = useMemo(
     () => ({
@@ -664,7 +727,7 @@ function App() {
   }
 
   function markStopPlowed(locationId: string) {
-    if (!driverForView) return;
+    if (!driverForView || !activeTimeEntryForView) return;
     const location = data.locations.find((item) => item.id === locationId);
     if (
       !location ||
@@ -708,7 +771,7 @@ function App() {
   }
 
   function startStop(locationId: string) {
-    if (!driverForView) return;
+    if (!driverForView || !activeTimeEntryForView) return;
     const location = data.locations.find((item) => item.id === locationId);
     if (
       !location ||
@@ -719,6 +782,114 @@ function App() {
     }
 
     updateLocation(locationId, { status: 'in_progress' });
+  }
+
+  function clockInDriver(
+    activities: DriverActivity[],
+    locationId: string,
+    vehicle: DriverVehicle,
+    vehicleOther: string,
+  ): boolean {
+    if (!driverForView || data.timeEntries.some(
+      (entry) => entry.driverId === driverForView.id && entry.clockedOutAt === null,
+    )) {
+      return false;
+    }
+
+    const location = locationId ? data.locations.find((item) => item.id === locationId) : null;
+    if (
+      (vehicle === 'other' && !vehicleOther.trim()) ||
+      (locationId && !location) ||
+      (!location && activities.some((activity) => activity === 'plowing' || activity === 'salting'))
+    ) {
+      return false;
+    }
+
+    const entry: DriverTimeEntry = {
+      id: `time-${crypto.randomUUID()}`,
+      driverId: driverForView.id,
+      driverName: driverForView.name,
+      clockedInAt: new Date().toISOString(),
+      clockedOutAt: null,
+      activities,
+      locationId: location?.id ?? null,
+      locationName: location?.name ?? null,
+      vehicle,
+      vehicleOther: vehicle === 'other' ? vehicleOther.trim() : null,
+      reviewConfirmedAt: null,
+      reviewServiceDate: null,
+    };
+    return commit({ ...data, timeEntries: [...data.timeEntries, entry] });
+  }
+
+  function clockOutDriver(entryId: string, confirmEndOfDay: boolean): boolean {
+    const entry = data.timeEntries.find(
+      (item) => item.id === entryId && item.driverId === driverForView?.id,
+    );
+    if (!entry || entry.clockedOutAt !== null) return false;
+
+    const clockedOutAt = new Date(Math.max(Date.now(), Date.parse(entry.clockedInAt))).toISOString();
+    const reviewConfirmedAt = confirmEndOfDay ? clockedOutAt : null;
+    return commit({
+      ...data,
+      timeEntries: data.timeEntries.map((item) =>
+        item.id === entry.id
+          ? {
+              ...item,
+              clockedOutAt,
+              reviewConfirmedAt,
+              reviewServiceDate: reviewConfirmedAt ? getServiceDate(reviewConfirmedAt) : null,
+            }
+          : item,
+      ),
+    });
+  }
+
+  function changeDriverActivity(
+    entryId: string,
+    activities: DriverActivity[],
+    locationId: string,
+    vehicle: DriverVehicle,
+    vehicleOther: string,
+  ): boolean {
+    const entry = data.timeEntries.find(
+      (item) => item.id === entryId && item.driverId === driverForView?.id,
+    );
+    const location = locationId ? data.locations.find((item) => item.id === locationId) : null;
+    if (
+      !entry ||
+      entry.clockedOutAt !== null ||
+      (vehicle === 'other' && !vehicleOther.trim()) ||
+      (locationId && !location) ||
+      (!location && activities.some((activity) => activity === 'plowing' || activity === 'salting'))
+    ) {
+      return false;
+    }
+
+    const changedAt = new Date(Math.max(Date.now(), Date.parse(entry.clockedInAt))).toISOString();
+    const nextEntry: DriverTimeEntry = {
+      id: `time-${crypto.randomUUID()}`,
+      driverId: entry.driverId,
+      driverName: entry.driverName,
+      clockedInAt: changedAt,
+      clockedOutAt: null,
+      activities,
+      locationId: location?.id ?? null,
+      locationName: location?.name ?? null,
+      vehicle,
+      vehicleOther: vehicle === 'other' ? vehicleOther.trim() : null,
+      reviewConfirmedAt: null,
+      reviewServiceDate: null,
+    };
+    return commit({
+      ...data,
+      timeEntries: [
+        ...data.timeEntries.map((item) =>
+          item.id === entry.id ? { ...item, clockedOutAt: changedAt } : item,
+        ),
+        nextEntry,
+      ],
+    });
   }
 
   function undoLastCompletion() {
@@ -861,9 +1032,23 @@ function App() {
               <CloudSnow size={17} className="text-blue-500" />
               24° <span className="text-slate-400">·</span> Light snow
             </div>
-            <span className="flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-              Shift live
+            <span className={`flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-bold ${
+              effectiveViewMode === 'driver' && !activeTimeEntryForView
+                ? 'bg-slate-100 text-slate-600'
+                : 'bg-emerald-50 text-emerald-700'
+            }`}>
+              <span className={`h-1.5 w-1.5 rounded-full ${
+                effectiveViewMode === 'driver' && !activeTimeEntryForView
+                  ? 'bg-slate-400'
+                  : 'animate-pulse bg-emerald-500'
+              }`} />
+              {effectiveViewMode === 'driver'
+                ? !driverForView
+                  ? 'Select driver'
+                  : activeTimeEntryForView
+                    ? 'Clocked in'
+                    : 'Clocked out'
+                : 'Shift live'}
             </span>
             {isSupabaseConfigured ? (
               <span className={`hidden rounded-full px-2.5 py-1.5 text-[10px] font-bold sm:inline ${
@@ -1009,8 +1194,12 @@ function App() {
             drivers={isDriverAccount ? (driverForView ? [driverForView] : []) : activeDrivers}
             allowDriverSelection={!isDriverAccount}
             locations={viewData.locations}
+            timeEntries={viewData.timeEntries}
             undo={completionUndo?.driverId === driverForView?.id ? completionUndo : null}
             onSelectDriver={setDriverFilterId}
+            onClockIn={clockInDriver}
+            onClockOut={clockOutDriver}
+            onChangeActivity={changeDriverActivity}
             onStart={startStop}
             onComplete={markStopPlowed}
             onUndo={undoLastCompletion}
@@ -1345,6 +1534,8 @@ function App() {
             </aside>
           </div>
         </section>
+
+        <DriverTimeLog drivers={data.drivers} timeEntries={data.timeEntries} />
 
         <DriverRoster
           drivers={data.drivers}
@@ -1783,8 +1974,12 @@ function DriverStopsView({
   drivers,
   allowDriverSelection,
   locations,
+  timeEntries,
   undo,
   onSelectDriver,
+  onClockIn,
+  onClockOut,
+  onChangeActivity,
   onStart,
   onComplete,
   onUndo,
@@ -1793,8 +1988,23 @@ function DriverStopsView({
   drivers: Driver[];
   allowDriverSelection: boolean;
   locations: PlowLocation[];
+  timeEntries: DriverTimeEntry[];
   undo: CompletionUndo | null;
   onSelectDriver: (driverId: string) => void;
+  onClockIn: (
+    activities: DriverActivity[],
+    locationId: string,
+    vehicle: DriverVehicle,
+    vehicleOther: string,
+  ) => boolean;
+  onClockOut: (entryId: string, confirmEndOfDay: boolean) => boolean;
+  onChangeActivity: (
+    entryId: string,
+    activities: DriverActivity[],
+    locationId: string,
+    vehicle: DriverVehicle,
+    vehicleOther: string,
+  ) => boolean;
   onStart: (locationId: string) => void;
   onComplete: (locationId: string) => void;
   onUndo: () => void;
@@ -1806,6 +2016,88 @@ function DriverStopsView({
           (location.status === 'assigned' || location.status === 'in_progress'),
       )
     : [];
+  const activeTimeEntry = driver
+    ? timeEntries.find((entry) => entry.driverId === driver.id && entry.clockedOutAt === null) ?? null
+    : null;
+  const driverLocations = driver
+    ? locations.filter((location) => location.assignedDriverId === driver.id)
+    : [];
+  const [activityFormMode, setActivityFormMode] = useState<'clock_in' | 'change' | null>(null);
+  const [selectedActivities, setSelectedActivities] = useState<DriverActivity[]>([]);
+  const [selectedLocationId, setSelectedLocationId] = useState('');
+  const [selectedVehicle, setSelectedVehicle] = useState<DriverVehicle | ''>('');
+  const [otherVehicleName, setOtherVehicleName] = useState('');
+  const [clockError, setClockError] = useState('');
+  const [showEndOfDayReview, setShowEndOfDayReview] = useState(false);
+  const [reviewAcknowledged, setReviewAcknowledged] = useState(false);
+  const [reviewError, setReviewError] = useState('');
+  useEffect(() => {
+    setActivityFormMode(null);
+    setClockError('');
+    setShowEndOfDayReview(false);
+    setReviewAcknowledged(false);
+    setReviewError('');
+  }, [driver?.id]);
+
+  function openActivityForm(mode: 'clock_in' | 'change') {
+    setSelectedActivities(mode === 'change' ? activeTimeEntry?.activities ?? [] : []);
+    setSelectedLocationId(mode === 'change' ? activeTimeEntry?.locationId ?? '' : '');
+    setSelectedVehicle(mode === 'change' ? activeTimeEntry?.vehicle ?? '' : '');
+    setOtherVehicleName(mode === 'change' ? activeTimeEntry?.vehicleOther ?? '' : '');
+    setClockError('');
+    setActivityFormMode(mode);
+  }
+
+  function submitActivityForm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (selectedActivities.length === 0) {
+      setClockError('Select at least one activity.');
+      return;
+    }
+    if (selectedActivities.some((activity) => activity === 'plowing' || activity === 'salting') && !selectedLocationId) {
+      setClockError('Select a job site for plowing or salting.');
+      return;
+    }
+    if (!selectedVehicle) {
+      setClockError('Select the vehicle you are using.');
+      return;
+    }
+    if (selectedVehicle === 'other' && !otherVehicleName.trim()) {
+      setClockError('Enter the name of the other vehicle.');
+      return;
+    }
+
+    const saved = activityFormMode === 'clock_in'
+      ? onClockIn(selectedActivities, selectedLocationId, selectedVehicle, otherVehicleName)
+      : activeTimeEntry
+        ? onChangeActivity(
+            activeTimeEntry.id,
+            selectedActivities,
+            selectedLocationId,
+            selectedVehicle,
+            otherVehicleName,
+          )
+        : false;
+    if (!saved) {
+      setClockError('The time entry could not be saved. Check the sync notice and try again.');
+      return;
+    }
+    setActivityFormMode(null);
+  }
+
+  function submitEndOfDayReview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!activeTimeEntry || !reviewAcknowledged) return;
+    if (!onClockOut(activeTimeEntry.id, true)) {
+      setReviewError('Could not save your sign-off. Check the sync notice and try again.');
+      return;
+    }
+    setShowEndOfDayReview(false);
+    setReviewAcknowledged(false);
+    setReviewError('');
+    setClockError('');
+  }
+
   const completedLocation = undo
     ? locations.find((location) => location.id === undo.locationId)
     : null;
@@ -1825,7 +2117,7 @@ function DriverStopsView({
         </div>
         {allowDriverSelection ? (
           <label className="block w-full sm:w-72">
-            <span className="mb-1.5 block text-xs font-bold text-blue-100">Viewing stops for</span>
+            <span className="mb-1.5 block text-xs font-bold text-blue-100">Select your name</span>
             <span className="relative block">
               <select
                 value={driver?.id ?? ''}
@@ -1836,9 +2128,12 @@ function DriverStopsView({
                 {drivers.length === 0 ? (
                   <option value="">No active drivers</option>
                 ) : (
-                  drivers.map((item) => (
-                    <option key={item.id} value={item.id}>{item.name}</option>
-                  ))
+                  <>
+                    <option value="" disabled>Choose your name</option>
+                    {drivers.map((item) => (
+                      <option key={item.id} value={item.id}>{item.name}</option>
+                    ))}
+                  </>
                 )}
               </select>
               <ChevronDown size={18} className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-slate-500" />
@@ -1875,11 +2170,251 @@ function DriverStopsView({
           </div>
         )}
 
+        {driver && (
+          <section className="mb-5 rounded-2xl border border-slate-200 bg-white p-4 text-navy shadow-sm sm:p-5">
+            {activeTimeEntry ? (
+              <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-2 rounded-full bg-emerald-100 px-3 py-1.5 text-xs font-extrabold text-emerald-900">
+                      <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-600" />
+                      Clocked in
+                    </span>
+                    <span className="text-sm font-bold text-slate-500">Since {formatShiftTime(activeTimeEntry.clockedInAt)}</span>
+                  </div>
+                  <p className="mt-2 text-sm font-bold">
+                    {activeTimeEntry.activities.map(getDriverActivityLabel).join(' · ')}
+                    {activeTimeEntry.locationName ? ` · ${activeTimeEntry.locationName}` : ''}
+                  </p>
+                  <p className="mt-1 text-sm text-slate-600">Vehicle: {getDriverVehicleLabel(activeTimeEntry)}</p>
+                </div>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <button
+                    type="button"
+                    onClick={() => openActivityForm('change')}
+                    disabled={showEndOfDayReview}
+                    className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border-2 border-navy px-4 text-sm font-extrabold text-navy hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Activity size={17} />
+                    Change activity
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onClockOut(activeTimeEntry.id, false)) {
+                        setClockError('');
+                        setShowEndOfDayReview(false);
+                        setReviewAcknowledged(false);
+                      } else {
+                        setClockError('Could not clock out. Check the sync notice and try again.');
+                      }
+                    }}
+                    disabled={showEndOfDayReview || activityFormMode !== null}
+                    className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-rose-700 px-5 text-sm font-extrabold text-white hover:bg-rose-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Clock3 size={17} />
+                    Clock out
+                  </button>
+                  {!showEndOfDayReview && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActivityFormMode(null);
+                        setShowEndOfDayReview(true);
+                        setReviewAcknowledged(false);
+                        setReviewError('');
+                      }}
+                      className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-rose-800 px-4 text-sm font-extrabold text-white hover:bg-rose-900"
+                    >
+                      <CheckCircle2 size={17} />
+                      End shift & review
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div>
+                  <p className="text-base font-extrabold">You are not clocked in</p>
+                  <p className="mt-1 text-sm text-slate-600">Start a time entry and choose what you are working on.</p>
+                </div>
+                {!activityFormMode && (
+                  <button
+                    type="button"
+                    onClick={() => openActivityForm('clock_in')}
+                    className="inline-flex min-h-14 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-6 text-base font-extrabold text-white shadow-sm hover:bg-emerald-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-300/50"
+                  >
+                    <Clock3 size={19} />
+                    Clock in
+                  </button>
+                )}
+              </div>
+            )}
+
+            {clockError && !activityFormMode && (
+              <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800" role="alert">
+                {clockError}
+              </p>
+            )}
+
+            {activityFormMode && (
+              <form onSubmit={submitActivityForm} className="mt-4 border-t border-slate-200 pt-4">
+                <h3 className="text-base font-extrabold">
+                  {activityFormMode === 'clock_in' ? 'Clock in and select activity' : 'Start a new activity entry'}
+                </h3>
+                <p className="mt-1 text-sm text-slate-600">
+                  Choose the work type, job site, and vehicle. Changes are saved as separate time-log entries.
+                </p>
+                <div className="mt-4 grid gap-2 sm:grid-cols-3">
+                  {DRIVER_ACTIVITY_OPTIONS.map((activity) => (
+                    <label
+                      key={activity.value}
+                      className="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-bold hover:bg-slate-100"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedActivities.includes(activity.value)}
+                        onChange={(event) => {
+                          setSelectedActivities((current) =>
+                            event.target.checked
+                              ? [...current, activity.value]
+                              : current.filter((value) => value !== activity.value),
+                          );
+                        }}
+                        className="h-5 w-5 accent-teal"
+                      />
+                      {activity.label}
+                    </label>
+                  ))}
+                </div>
+                <label className="mt-4 block max-w-xl">
+                  <span className="mb-1.5 block text-sm font-bold text-slate-700">Select job site</span>
+                  <select
+                    value={selectedLocationId}
+                    onChange={(event) => setSelectedLocationId(event.target.value)}
+                    className="min-h-12 w-full rounded-xl border border-slate-300 bg-white px-4 text-base font-semibold text-navy outline-none focus:ring-4 focus:ring-teal-300/30"
+                  >
+                    <option value="">Travel / no assigned site</option>
+                    {driverLocations.map((location) => (
+                      <option key={location.id} value={location.id}>{location.name} — {location.address}</option>
+                    ))}
+                  </select>
+                  <span className="mt-1.5 block text-xs text-slate-500">
+                    Choose a site for plowing or salting; travel-only entries can leave this blank.
+                  </span>
+                </label>
+                <div className="mt-4 max-w-xl">
+                  <label className="block">
+                    <span className="mb-1.5 block text-sm font-bold text-slate-700">Vehicle</span>
+                    <select
+                      value={selectedVehicle}
+                      required
+                      onChange={(event) => setSelectedVehicle(event.target.value as DriverVehicle | '')}
+                      className="min-h-12 w-full rounded-xl border border-slate-300 bg-white px-4 text-base font-semibold text-navy outline-none focus:ring-4 focus:ring-teal-300/30"
+                    >
+                      <option value="">Choose a vehicle</option>
+                      {DRIVER_VEHICLE_OPTIONS.map((vehicle) => (
+                        <option key={vehicle.value} value={vehicle.value}>{vehicle.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {selectedVehicle === 'other' && (
+                    <label className="mt-3 block">
+                      <span className="mb-1.5 block text-sm font-bold text-slate-700">Other vehicle</span>
+                      <input
+                        type="text"
+                        value={otherVehicleName}
+                        required
+                        maxLength={80}
+                        onChange={(event) => setOtherVehicleName(event.target.value)}
+                        placeholder="Enter vehicle or equipment name"
+                        className="min-h-12 w-full rounded-xl border border-slate-300 bg-white px-4 text-base font-semibold text-navy outline-none focus:ring-4 focus:ring-teal-300/30"
+                      />
+                    </label>
+                  )}
+                </div>
+                {clockError && (
+                  <p className="mt-3 text-sm font-semibold text-rose-700" role="alert">{clockError}</p>
+                )}
+                <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                  <button
+                    type="button"
+                    onClick={() => { setActivityFormMode(null); setClockError(''); }}
+                    className="min-h-12 rounded-xl border-2 border-slate-300 px-5 text-sm font-extrabold text-slate-700 hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="min-h-12 rounded-xl bg-navy px-6 text-sm font-extrabold text-white hover:bg-[#1a4268]"
+                  >
+                    {activityFormMode === 'clock_in' ? 'Confirm clock in' : 'Save new activity'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {showEndOfDayReview && activeTimeEntry && (
+              <form onSubmit={submitEndOfDayReview} className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-4">
+                <h3 className="text-base font-extrabold text-rose-950">End-of-day time review</h3>
+                <p className="mt-1 text-sm leading-relaxed text-rose-900">
+                  Review today's time and activity entries before ending your shift.
+                </p>
+                <label className="mt-3 flex cursor-pointer items-start gap-3 rounded-lg bg-white p-3 text-sm font-semibold leading-relaxed text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={reviewAcknowledged}
+                    onChange={(event) => {
+                      setReviewAcknowledged(event.target.checked);
+                      setReviewError('');
+                    }}
+                    className="mt-0.5 h-5 w-5 shrink-0 accent-rose-700"
+                  />
+                  <span>
+                    I have reviewed today's time and activity entries and confirm they are accurate to the best of my knowledge.
+                  </span>
+                </label>
+                {reviewError && (
+                  <p className="mt-2 text-sm font-semibold text-rose-800" role="alert">{reviewError}</p>
+                )}
+                <div className="mt-3 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                  <button
+                    type="button"
+                    onClick={() => { setShowEndOfDayReview(false); setReviewError(''); }}
+                    className="min-h-11 rounded-xl border-2 border-rose-200 bg-white px-4 text-sm font-extrabold text-rose-900 hover:bg-rose-100"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!reviewAcknowledged}
+                    className="min-h-11 rounded-xl bg-rose-800 px-5 text-sm font-extrabold text-white hover:bg-rose-900 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Agree & end shift
+                  </button>
+                </div>
+              </form>
+            )}
+          </section>
+        )}
+
         {!driver ? (
           <div className="rounded-xl border-2 border-dashed border-slate-300 bg-white px-5 py-12 text-center text-slate-600">
             <Users size={30} className="mx-auto text-slate-400" />
-            <p className="mt-3 text-lg font-bold text-navy">No active drivers available</p>
-            <p className="mt-1 text-sm">Activate a driver in Dispatcher View before opening a route.</p>
+            <p className="mt-3 text-lg font-bold text-navy">
+              {drivers.length === 0 ? 'No active drivers available' : 'Select your name to continue'}
+            </p>
+            <p className="mt-1 text-sm">
+              {drivers.length === 0
+                ? 'Activate a driver in Dispatcher View before opening a route.'
+                : 'Your clock-in controls and assigned stops will appear after you choose your name.'}
+            </p>
+          </div>
+        ) : !activeTimeEntry ? (
+          <div className="rounded-xl border-2 border-dashed border-slate-300 bg-white px-5 py-8 text-center text-slate-600">
+            <Clock3 size={28} className="mx-auto text-slate-400" />
+            <p className="mt-3 text-base font-bold text-navy">Clock in to see assigned stops</p>
+            <p className="mt-1 text-sm">Your work activity and site will be recorded with this time entry.</p>
           </div>
         ) : activeStops.length > 0 ? (
           <>
@@ -1949,6 +2484,146 @@ function DriverStopsView({
             <CheckCircle2 size={32} className="mx-auto text-emerald-600" />
             <p className="mt-3 text-lg font-bold text-navy">No assigned stops right now</p>
             <p className="mt-1 text-sm">New assignments for {driver.name} will appear here.</p>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function DriverTimeLog({
+  drivers,
+  timeEntries,
+}: {
+  drivers: Driver[];
+  timeEntries: DriverTimeEntry[];
+}) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const sortedDrivers = [...drivers].sort((a, b) => a.name.localeCompare(b.name));
+  const sortedEntries = [...timeEntries].sort(
+    (a, b) => Date.parse(b.clockedInAt) - Date.parse(a.clockedInAt),
+  );
+
+  return (
+    <section className="mt-5 overflow-hidden rounded-2xl border border-line bg-white shadow-card">
+      <div className="border-b border-line px-5 py-4 sm:px-6">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal/10 text-teal">
+            <Clock3 size={19} />
+          </div>
+          <div>
+            <h2 className="text-base font-extrabold text-navy">Driver hours & time log</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Today and this week (Sunday–Saturday), calculated in Aurora time. Active entries update live.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
+        {sortedDrivers.map((driver) => {
+          const totals = getDriverTimeTotals(timeEntries, driver.id, now);
+          const isClockedIn = timeEntries.some(
+            (entry) => entry.driverId === driver.id && entry.clockedOutAt === null,
+          );
+          return (
+            <article key={driver.id} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div className="flex items-start justify-between gap-2">
+                <h3 className="font-extrabold text-navy">{driver.name}</h3>
+                <span className={`rounded-full px-2 py-1 text-[10px] font-extrabold ${
+                  isClockedIn ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+                }`}>
+                  {isClockedIn ? 'Clocked in' : 'Clocked out'}
+                </span>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-3">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Today</p>
+                  <p className="mt-1 text-lg font-extrabold text-navy">
+                    {formatDriverDuration(totals.todayMs)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">This week</p>
+                  <p className="mt-1 text-lg font-extrabold text-navy">
+                    {formatDriverDuration(totals.weekMs)}
+                  </p>
+                </div>
+              </div>
+            </article>
+          );
+        })}
+        {sortedDrivers.length === 0 && (
+          <p className="rounded-xl border border-dashed border-slate-300 px-4 py-6 text-center text-sm text-slate-500 sm:col-span-2 lg:col-span-3">
+            Add a driver to begin tracking employee hours.
+          </p>
+        )}
+      </div>
+
+      <div className="border-t border-line">
+        <div className="flex items-center justify-between gap-3 px-5 py-3 sm:px-6">
+          <h3 className="text-sm font-extrabold text-navy">Clock entries</h3>
+          <span className="text-xs font-semibold text-slate-500">{sortedEntries.length} total</span>
+        </div>
+        {sortedEntries.length === 0 ? (
+          <p className="px-5 pb-5 text-sm text-slate-500 sm:px-6">No driver time entries yet.</p>
+        ) : (
+          <div className="max-h-[28rem] overflow-auto">
+            <table className="min-w-[1040px] w-full border-collapse text-left text-xs">
+              <thead className="sticky top-0 bg-slate-50 text-[10px] font-extrabold uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-5 py-3">Driver</th>
+                  <th className="px-3 py-3">Date</th>
+                  <th className="px-3 py-3">Job site</th>
+                  <th className="px-3 py-3">Activity</th>
+                  <th className="px-3 py-3">Vehicle</th>
+                  <th className="px-3 py-3">Clock in</th>
+                  <th className="px-3 py-3">Clock out</th>
+                  <th className="px-5 py-3 text-right">Duration</th>
+                  <th className="px-5 py-3">Day review</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {sortedEntries.map((entry) => {
+                  const end = entry.clockedOutAt ? Date.parse(entry.clockedOutAt) : now.getTime();
+                  const elapsed = Math.max(0, Math.min(end, now.getTime()) - Date.parse(entry.clockedInAt));
+                  return (
+                    <tr key={entry.id} className="text-slate-700">
+                      <td className="px-5 py-3 font-bold text-navy">{entry.driverName}</td>
+                      <td className="px-3 py-3 whitespace-nowrap">{formatShiftDate(entry.clockedInAt)}</td>
+                      <td className="px-3 py-3">{entry.locationName ?? 'Travel / no assigned site'}</td>
+                      <td className="px-3 py-3">{entry.activities.map(getDriverActivityLabel).join(', ') || '—'}</td>
+                      <td className="px-3 py-3">{getDriverVehicleLabel(entry)}</td>
+                      <td className="px-3 py-3 whitespace-nowrap">{formatShiftClock(entry.clockedInAt)}</td>
+                      <td className="px-3 py-3 whitespace-nowrap">
+                        {entry.clockedOutAt ? formatShiftClock(entry.clockedOutAt) : (
+                          <span className="font-bold text-emerald-700">In progress</span>
+                        )}
+                      </td>
+                      <td className="px-5 py-3 whitespace-nowrap text-right font-extrabold text-navy">
+                        {formatDriverDuration(elapsed)}
+                      </td>
+                      <td className="px-5 py-3 whitespace-nowrap">
+                        {entry.reviewConfirmedAt && entry.reviewServiceDate ? (
+                          <span className="font-bold text-emerald-800">
+                            Reviewed {formatShiftDate(`${entry.reviewServiceDate}T12:00:00Z`)}
+                            {' · '}
+                            {formatShiftClock(entry.reviewConfirmedAt)}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">Not reviewed</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </div>

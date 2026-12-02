@@ -18,11 +18,19 @@ available without that password. The Vite server keeps the password out of the
 browser bundle and issues a short-lived, HTTP-only session cookie.
 
 With Supabase configured, authenticated dispatchers use Dispatcher View to
-assign locations and manage the driver roster. Driver View filters active
-stops by driver and provides large completion controls;
-drivers can start a stop and mark it plowed. Each location records the start
-and completion timestamps; completion also records the driver, with an Undo
-action for the latest completion. Use **New Day** to keep all locations while
+assign locations and manage the driver roster. In Driver View, select your
+name (or use the driver account already signed in), clock in, then select
+whether you are traveling, plowing, or salting, choose a job site, and select
+the vehicle (Skid Steer, White Truck, Dump Truck, or Other). Other requires a
+vehicle name. Changing activities, sites, or vehicles creates a new time-log
+segment; ordinary clock-outs can be followed by another clock-in. At the end
+of the day, **End shift & review** asks the driver to confirm today's entries
+are accurate to their knowledge and records the confirmation. Clocked-in
+drivers see their assigned stops and large completion controls; they can start a stop and
+mark it plowed. Dispatcher View shows each employee's daily and weekly hours
+plus the full clock-entry log. Each location records the start and completion timestamps;
+completion also records the driver, with an Undo action for the latest
+completion. Use **New Day** to keep all locations while
 resetting completed stops and their timestamps for the next day's work.
 Completed stops also reset automatically at 11:59 PM Aurora time. In local
 mode, the app performs this while open and catches up on the next launch if it
@@ -39,14 +47,20 @@ Supabase when configured.
 ## Supabase setup
 
 1. Create a Supabase project and run [`supabase/schema.sql`](./supabase/schema.sql)
-   in its SQL editor. This creates/updates the dispatch and job-history tables,
+   in its SQL editor. This creates/updates the dispatch, job-history, and
+   driver-time tables,
    enables realtime, seeds the sample roster, applies role-based row-level
    security, and schedules the daily rollover. For an existing project, run
    [`supabase/migrations/20261124_dispatch_roles_job_history.sql`](./supabase/migrations/20261124_dispatch_roles_job_history.sql)
    followed by
-   [`supabase/migrations/20261202_daily_plow_rollover.sql`](./supabase/migrations/20261202_daily_plow_rollover.sql).
+   [`supabase/migrations/20261202_daily_plow_rollover.sql`](./supabase/migrations/20261202_daily_plow_rollover.sql)
+   and
+   [`supabase/migrations/20261202152400_driver_time_tracking.sql`](./supabase/migrations/20261202152400_driver_time_tracking.sql),
+   then
+   [`supabase/migrations/20261202153500_driver_vehicle_and_review.sql`](./supabase/migrations/20261202153500_driver_vehicle_and_review.sql).
    These migrations apply security/history changes without resetting your
-   driver roster or locations, then install the daily rollover job.
+   driver roster or locations, install the daily rollover job, and add driver
+   time, vehicle, and end-of-day review fields.
 2. Create dispatcher and driver accounts in Supabase Authentication.
    Set the dispatcher account's password there; the password is handled by
    Supabase Auth and is never embedded in the frontend.
@@ -67,13 +81,14 @@ Supabase when configured.
 
    Use `driver-eli` or `driver-jordan` for the other seeded drivers. Sign out
    and back in after changing roles. Dispatcher accounts can access dispatch;
-   driver accounts only receive their assigned stops and their own job history.
+   driver accounts only receive their assigned stops, their own job history,
+   and their own time entries.
 4. Copy `.env.example` to `.env`, then set `VITE_SUPABASE_URL` and
    `VITE_SUPABASE_ANON_KEY` from the project's API settings. Set the private
    `DISPATCHER_PASSWORD` value in the same file; do not use a `VITE_` prefix.
 5. Restart `npm run dev` and sign in with the appropriate Supabase account.
    Dispatcher accounts must also enter the dispatcher password. Driver accounts
-   remain limited to their assigned stops and their own job history.
+   remain limited to their assigned stops, job history, and time entries.
 
 The anon/publishable key is intended for browser use; table access is guarded
 by row-level security. Never put a Supabase service-role key in a `VITE_`
@@ -88,11 +103,14 @@ shared deployments.
 
 ## Data layer
 
-`src/types.ts` defines the `Driver`, `PlowLocation`, and `PlowJobHistory` entities.
+`src/types.ts` defines the `Driver`, `PlowLocation`, `PlowJobHistory`, and
+`DriverTimeEntry` entities, including activity, vehicle, and end-of-day review
+details.
 `src/data/mockData.ts` provides the sample records, and
 `src/data/localData.ts` reads and writes the local dispatch cache.
 `src/data/supabaseData.ts` maps and syncs those records with Supabase, including
-realtime updates and a retryable outbox. The History tab keeps a separate record
+realtime updates and a retryable outbox. Driver hours use Aurora local time and
+the dispatcher totals use a Sunday-to-Saturday week. The History tab keeps a separate record
 of each completed job, grouped by service date and location, newest dates first;
 these records remain after **New Day** and automatic daily resets. The map
 provider values in `.env.example` remain optional.

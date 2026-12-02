@@ -34,6 +34,21 @@ type PlowJobHistoryRow = {
   job_date: string;
 }
 
+type DriverTimeEntryRow = {
+  id: string;
+  driver_id: string;
+  driver_name: string;
+  clocked_in_at: string;
+  clocked_out_at: string | null;
+  activity_codes: Array<'traveling_to_site' | 'plowing' | 'salting'>;
+  location_id: string | null;
+  location_name: string | null;
+  vehicle: 'skid_steer' | 'white_truck' | 'dump_truck' | 'other' | null;
+  vehicle_other: string | null;
+  review_confirmed_at: string | null;
+  review_service_date: string | null;
+}
+
 export interface Database {
   public: {
     Tables: {
@@ -53,6 +68,12 @@ export interface Database {
         Row: PlowJobHistoryRow;
         Insert: PlowJobHistoryRow;
         Update: Partial<PlowJobHistoryRow>;
+        Relationships: [];
+      };
+      driver_time_entries: {
+        Row: DriverTimeEntryRow;
+        Insert: DriverTimeEntryRow;
+        Update: Partial<DriverTimeEntryRow>;
         Relationships: [];
       };
     };
