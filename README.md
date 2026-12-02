@@ -26,12 +26,9 @@ vehicle name. Changing activities, sites, or vehicles creates a new time-log
 segment; ordinary clock-outs can be followed by another clock-in. At the end
 of the day, **End shift & review** asks the driver to confirm today's entries
 are accurate to their knowledge and records the confirmation. Clocked-in
-drivers see their assigned stops and large completion controls; they can start
-a stop and mark it plowed. Dispatcher View shows each employee's daily and weekly hours
-plus the full clock-entry log. Select a week and download its Excel-compatible
-CSV with filterable job, employee, equipment, and time columns. Move saved
-weekly files into [`Weekly Reports/`](./Weekly%20Reports/) to archive them in
-the repository. Each location records the start and completion timestamps;
+drivers see their assigned stops and large completion controls; they can start a stop and
+mark it plowed. Dispatcher View shows each employee's daily and weekly hours
+plus the full clock-entry log. Each location records the start and completion timestamps;
 completion also records the driver, with an Undo action for the latest
 completion. Use **New Day** to keep all locations while
 resetting completed stops and their timestamps for the next day's work.
