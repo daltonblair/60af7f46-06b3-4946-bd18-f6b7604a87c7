@@ -847,7 +847,7 @@ function App() {
               <Snowflake size={22} strokeWidth={2.2} />
             </div>
             <div>
-              <div className="text-[15px] font-extrabold tracking-tight text-navy">Fehling Escavating</div>
+              <div className="text-[15px] font-extrabold tracking-tight text-navy">Fehling Excavating</div>
               <div className="text-[11px] font-semibold tracking-[0.12em] text-slate-400">PLOWING SERVICES</div>
             </div>
           </div>

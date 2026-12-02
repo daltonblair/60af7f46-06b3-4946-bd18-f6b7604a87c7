@@ -1,4 +1,4 @@
-# Fehling Escavating - Plowing Services
+# Fehling Excavating - Plowing Services
 
 A responsive snow-plow dispatch and completion tracker for Aurora, Indiana.
 The regional service map covers Dearborn County, Indiana, Boone County,
@@ -103,3 +103,6 @@ provider values in `.env.example` remain optional.
 npm run build
 npm run preview
 ```
+
+Vercel Web Analytics is mounted from the React entry point. Enable Web Analytics
+for the project in Vercel to view collected traffic.
