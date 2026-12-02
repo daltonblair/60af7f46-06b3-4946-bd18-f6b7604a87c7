@@ -45,8 +45,9 @@ locations to unassigned; completed-job history is kept separately.
 
 In Dispatcher View, use **Add location** to create a stop with its address,
 site notes, and map coordinates. Select a location and use **Remove location**
-to delete it after confirmation. These changes are saved locally and synced to
-Supabase when configured.
+to delete it after confirmation. Dispatchers can assign drivers and edit
+locations, but job progress is controlled from Driver View. These changes are
+saved locally and synced to Supabase when configured.
 
 ## Supabase setup
 

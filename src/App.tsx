@@ -700,10 +700,6 @@ function App() {
     updateLocation(location.id, changes);
   }
 
-  function setStatus(location: PlowLocation, status: PlowStatus) {
-    updateLocation(location.id, { status });
-  }
-
   function addLocation(details: NewLocationDetails) {
     const location: PlowLocation = {
       id: `loc-${crypto.randomUUID()}`,
@@ -1458,7 +1454,6 @@ function App() {
                     drivers={data.drivers}
                     activeDrivers={activeDrivers}
                     onAssign={(driverId) => assignDriver(selectedLocation, driverId)}
-                    onStatus={(status) => setStatus(selectedLocation, status)}
                     onRemove={() => removeLocation(selectedLocation)}
                     onToggleSalt={() => updateLocation(selectedLocation.id, { needsSalt: !selectedLocation.needsSalt })}
                   />
@@ -2840,7 +2835,6 @@ function LocationDetails({
   drivers,
   activeDrivers,
   onAssign,
-  onStatus,
   onRemove,
   onToggleSalt,
 }: {
@@ -2848,23 +2842,10 @@ function LocationDetails({
   drivers: DispatchData['drivers'];
   activeDrivers: DispatchData['drivers'];
   onAssign: (driverId: string) => void;
-  onStatus: (status: PlowStatus) => void;
   onRemove: () => void;
   onToggleSalt: () => void;
 }) {
   const status = STATUS_META[location.status];
-  const nextStatus: Partial<Record<PlowStatus, PlowStatus>> = {
-    unassigned: 'assigned',
-    assigned: 'in_progress',
-    in_progress: 'plowed',
-    plowed: 'assigned',
-  };
-  const actionLabels: Partial<Record<PlowStatus, string>> = {
-    unassigned: 'Assign a driver',
-    assigned: 'Start plowing',
-    in_progress: 'Mark as plowed',
-    plowed: 'Reopen location',
-  };
   const driverToCall = drivers.find((driver) => driver.id === location.assignedDriverId);
   const driverOptions = [
     ...activeDrivers,
@@ -2937,27 +2918,14 @@ function LocationDetails({
         <p className="text-[11px] leading-relaxed text-slate-500">
           <span className="font-bold text-slate-600">Site note:</span> {location.notes || 'No site notes added.'}
         </p>
-        <div className="flex shrink-0 flex-col gap-2 sm:flex-row">
-          {nextStatus[location.status] && (
-            <button
-              type="button"
-              disabled={location.status === 'unassigned' && !location.assignedDriverId}
-              onClick={() => onStatus(nextStatus[location.status]!)}
-              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-navy px-3.5 py-2.5 text-[11px] font-bold text-white transition hover:bg-[#1a4268] disabled:cursor-not-allowed disabled:bg-slate-300"
-            >
-              {location.status === 'in_progress' || location.status === 'plowed' ? <Check size={14} /> : <Truck size={14} />}
-              {actionLabels[location.status]}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onRemove}
-            className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-rose-200 bg-white px-3.5 py-2.5 text-[11px] font-bold text-rose-700 transition hover:bg-rose-50"
-          >
-            <Trash2 size={14} />
-            Remove location
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onRemove}
+          className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-rose-200 bg-white px-3.5 py-2.5 text-[11px] font-bold text-rose-700 transition hover:bg-rose-50"
+        >
+          <Trash2 size={14} />
+          Remove location
+        </button>
       </div>
       {location.status === 'plowed' && location.plowedByDriverId && (
         <p className="mt-2 text-[10px] text-slate-400">
