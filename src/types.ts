@@ -34,8 +34,27 @@ export interface PlowJobHistory {
   jobDate: string;
 }
 
+export type DriverActivity = 'traveling_to_site' | 'plowing' | 'salting';
+export type DriverVehicle = 'skid_steer' | 'white_truck' | 'dump_truck' | 'other';
+
+export interface DriverTimeEntry {
+  id: string;
+  driverId: string;
+  driverName: string;
+  clockedInAt: string;
+  clockedOutAt: string | null;
+  activities: DriverActivity[];
+  locationId: string | null;
+  locationName: string | null;
+  vehicle: DriverVehicle | null;
+  vehicleOther: string | null;
+  reviewConfirmedAt: string | null;
+  reviewServiceDate: string | null;
+}
+
 export interface DispatchData {
   drivers: Driver[];
   locations: PlowLocation[];
   history: PlowJobHistory[];
+  timeEntries: DriverTimeEntry[];
 }

@@ -32,6 +32,78 @@ create table if not exists public.plow_job_history (
   job_date date not null
 );
 
+create table if not exists public.driver_time_entries (
+  id text primary key,
+  driver_id text not null,
+  driver_name text not null,
+  clocked_in_at timestamptz not null,
+  clocked_out_at timestamptz,
+  activity_codes text[] not null default '{}'
+    check (activity_codes <@ array['traveling_to_site', 'plowing', 'salting']::text[]),
+  location_id text references public.plow_locations (id) on delete set null,
+  location_name text,
+  vehicle text,
+  vehicle_other text,
+  review_confirmed_at timestamptz,
+  review_service_date date,
+  constraint driver_time_entries_vehicle_valid_check
+    check (vehicle is null or vehicle in ('skid_steer', 'white_truck', 'dump_truck', 'other')),
+  constraint driver_time_entries_other_vehicle_check
+    check (vehicle is distinct from 'other' or nullif(btrim(vehicle_other), '') is not null),
+  constraint driver_time_entries_review_pair_check
+    check ((review_confirmed_at is null) = (review_service_date is null)),
+  constraint driver_time_entries_review_clock_out_check
+    check (review_confirmed_at is null or clocked_out_at is not null),
+  check (clocked_out_at is null or clocked_out_at >= clocked_in_at)
+);
+
+alter table public.driver_time_entries
+  add column if not exists vehicle text,
+  add column if not exists vehicle_other text,
+  add column if not exists review_confirmed_at timestamptz,
+  add column if not exists review_service_date date;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'driver_time_entries_vehicle_valid_check'
+      and conrelid = 'public.driver_time_entries'::regclass
+  ) then
+    alter table public.driver_time_entries
+      add constraint driver_time_entries_vehicle_valid_check
+      check (vehicle is null or vehicle in ('skid_steer', 'white_truck', 'dump_truck', 'other'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'driver_time_entries_other_vehicle_check'
+      and conrelid = 'public.driver_time_entries'::regclass
+  ) then
+    alter table public.driver_time_entries
+      add constraint driver_time_entries_other_vehicle_check
+      check (vehicle is distinct from 'other' or nullif(btrim(vehicle_other), '') is not null);
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'driver_time_entries_review_pair_check'
+      and conrelid = 'public.driver_time_entries'::regclass
+  ) then
+    alter table public.driver_time_entries
+      add constraint driver_time_entries_review_pair_check
+      check ((review_confirmed_at is null) = (review_service_date is null));
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+    where conname = 'driver_time_entries_review_clock_out_check'
+      and conrelid = 'public.driver_time_entries'::regclass
+  ) then
+    alter table public.driver_time_entries
+      add constraint driver_time_entries_review_clock_out_check
+      check (review_confirmed_at is null or clocked_out_at is not null);
+  end if;
+end
+$$;
+
 alter table public.plow_locations
   add column if not exists needs_salt boolean not null default false;
 
@@ -44,10 +116,16 @@ create index if not exists plow_job_history_job_date_idx
   on public.plow_job_history (job_date desc, plowed_at desc);
 create index if not exists plow_job_history_driver_id_idx
   on public.plow_job_history (driver_id);
+create index if not exists driver_time_entries_driver_clocked_in_at_idx
+  on public.driver_time_entries (driver_id, clocked_in_at desc);
+create unique index if not exists driver_time_entries_one_open_per_driver_idx
+  on public.driver_time_entries (driver_id)
+  where clocked_out_at is null;
 
 alter table public.drivers enable row level security;
 alter table public.plow_locations enable row level security;
 alter table public.plow_job_history enable row level security;
+alter table public.driver_time_entries enable row level security;
 
 drop policy if exists "Authenticated dispatch users can manage drivers" on public.drivers;
 drop policy if exists "Dispatchers can manage driver roster" on public.drivers;
@@ -150,12 +228,53 @@ create policy "Users can undo their own plow job history"
     and driver_id = (auth.jwt() -> 'app_metadata' ->> 'driver_id')
   );
 
+drop policy if exists "Dispatchers can manage driver time entries" on public.driver_time_entries;
+drop policy if exists "Drivers can read their own time entries" on public.driver_time_entries;
+drop policy if exists "Drivers can add their own time entries" on public.driver_time_entries;
+drop policy if exists "Drivers can update their own time entries" on public.driver_time_entries;
+create policy "Dispatchers can manage driver time entries"
+  on public.driver_time_entries
+  for all
+  to authenticated
+  using ((auth.jwt() -> 'app_metadata' ->> 'dispatch_role') = 'dispatcher')
+  with check ((auth.jwt() -> 'app_metadata' ->> 'dispatch_role') = 'dispatcher');
+create policy "Drivers can read their own time entries"
+  on public.driver_time_entries
+  for select
+  to authenticated
+  using (
+    (auth.jwt() -> 'app_metadata' ->> 'dispatch_role') = 'driver'
+    and driver_id = (auth.jwt() -> 'app_metadata' ->> 'driver_id')
+  );
+create policy "Drivers can add their own time entries"
+  on public.driver_time_entries
+  for insert
+  to authenticated
+  with check (
+    (auth.jwt() -> 'app_metadata' ->> 'dispatch_role') = 'driver'
+    and driver_id = (auth.jwt() -> 'app_metadata' ->> 'driver_id')
+  );
+create policy "Drivers can update their own time entries"
+  on public.driver_time_entries
+  for update
+  to authenticated
+  using (
+    (auth.jwt() -> 'app_metadata' ->> 'dispatch_role') = 'driver'
+    and driver_id = (auth.jwt() -> 'app_metadata' ->> 'driver_id')
+  )
+  with check (
+    (auth.jwt() -> 'app_metadata' ->> 'dispatch_role') = 'driver'
+    and driver_id = (auth.jwt() -> 'app_metadata' ->> 'driver_id')
+  );
+
 grant select, insert, update, delete on public.drivers to authenticated;
 grant select, insert, update, delete on public.plow_locations to authenticated;
 grant select, insert, update, delete on public.plow_job_history to authenticated;
+grant select, insert, update on public.driver_time_entries to authenticated;
 revoke all on public.drivers from anon;
 revoke all on public.plow_locations from anon;
 revoke all on public.plow_job_history from anon;
+revoke all on public.driver_time_entries from anon;
 
 update public.plow_locations
 set
@@ -260,6 +379,14 @@ $$;
 do $$
 begin
   alter publication supabase_realtime add table public.plow_job_history;
+exception
+  when duplicate_object then null;
+end
+$$;
+
+do $$
+begin
+  alter publication supabase_realtime add table public.driver_time_entries;
 exception
   when duplicate_object then null;
 end

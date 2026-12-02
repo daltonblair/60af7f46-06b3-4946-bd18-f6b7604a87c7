@@ -118,5 +118,6 @@ export function createSampleData(): DispatchData {
     drivers: SAMPLE_DRIVERS.map((driver) => ({ ...driver })),
     locations: SAMPLE_LOCATIONS.map((location) => ({ ...location })),
     history,
+    timeEntries: [],
   };
 }

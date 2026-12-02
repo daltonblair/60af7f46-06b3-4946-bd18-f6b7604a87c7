@@ -1,11 +1,53 @@
 import { createSampleData, SAMPLE_DRIVERS } from './mockData';
 import { getServiceDate } from './dailyReset';
-import type { DispatchData, PlowJobHistory, PlowLocation, PlowStatus } from '../types';
+import type {
+  DispatchData,
+  DriverActivity,
+  DriverTimeEntry,
+  DriverVehicle,
+  PlowJobHistory,
+  PlowLocation,
+  PlowStatus,
+} from '../types';
 
 const STORAGE_KEY = 'aurora-snow-ops:dispatch-v1';
 const DRIVER_ROSTER_VERSION_KEY = 'aurora-snow-ops:driver-roster-version';
 const DRIVER_ROSTER_VERSION = '2';
 const STATUSES: PlowStatus[] = ['unassigned', 'assigned', 'in_progress', 'plowed'];
+const DRIVER_ACTIVITIES: DriverActivity[] = ['traveling_to_site', 'plowing', 'salting'];
+const DRIVER_VEHICLES: DriverVehicle[] = ['skid_steer', 'white_truck', 'dump_truck', 'other'];
+
+function isDriverTimeEntry(value: unknown): value is DriverTimeEntry {
+  if (!value || typeof value !== 'object') return false;
+  const entry = value as Record<string, unknown>;
+  return (
+    typeof entry.id === 'string' &&
+    typeof entry.driverId === 'string' &&
+    typeof entry.driverName === 'string' &&
+    typeof entry.clockedInAt === 'string' &&
+    Number.isFinite(Date.parse(entry.clockedInAt)) &&
+    (typeof entry.clockedOutAt === 'string' || entry.clockedOutAt === null) &&
+    (entry.clockedOutAt === null ||
+      (Number.isFinite(Date.parse(entry.clockedOutAt)) &&
+        Date.parse(entry.clockedOutAt) >= Date.parse(entry.clockedInAt))) &&
+    Array.isArray(entry.activities) &&
+    entry.activities.every((activity) => DRIVER_ACTIVITIES.includes(activity as DriverActivity)) &&
+    (typeof entry.locationId === 'string' || entry.locationId === null) &&
+    (typeof entry.locationName === 'string' || entry.locationName === null) &&
+    (entry.vehicle === undefined || entry.vehicle === null || DRIVER_VEHICLES.includes(entry.vehicle as DriverVehicle)) &&
+    (entry.vehicleOther === undefined || entry.vehicleOther === null || typeof entry.vehicleOther === 'string') &&
+    (entry.vehicle !== 'other' ||
+      typeof entry.vehicleOther === 'string' && entry.vehicleOther.trim().length > 0) &&
+    (entry.reviewConfirmedAt === undefined || entry.reviewConfirmedAt === null ||
+      (typeof entry.reviewConfirmedAt === 'string' && Number.isFinite(Date.parse(entry.reviewConfirmedAt)))) &&
+    (entry.reviewServiceDate === undefined || entry.reviewServiceDate === null ||
+      (typeof entry.reviewServiceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(entry.reviewServiceDate))) &&
+    ((entry.reviewConfirmedAt === undefined || entry.reviewConfirmedAt === null) ===
+      (entry.reviewServiceDate === undefined || entry.reviewServiceDate === null)) &&
+    ((entry.reviewConfirmedAt === undefined || entry.reviewConfirmedAt === null) ||
+      entry.clockedOutAt !== null)
+  );
+}
 
 function isPlowJobHistory(value: unknown): value is PlowJobHistory {
   if (!value || typeof value !== 'object') return false;
@@ -59,7 +101,8 @@ function isDispatchData(value: unknown): value is DispatchData {
     ) &&
     Array.isArray(data.locations) &&
     data.locations.every(isPlowLocation) &&
-    (data.history === undefined || (Array.isArray(data.history) && data.history.every(isPlowJobHistory)))
+    (data.history === undefined || (Array.isArray(data.history) && data.history.every(isPlowJobHistory))) &&
+    (data.timeEntries === undefined || (Array.isArray(data.timeEntries) && data.timeEntries.every(isDriverTimeEntry)))
   );
 }
 
@@ -90,6 +133,7 @@ function replaceSampleDrivers(data: DispatchData): DispatchData {
     drivers: SAMPLE_DRIVERS.map((driver) => ({ ...driver })),
     locations,
     history: data.history,
+    timeEntries: data.timeEntries ?? [],
   };
 }
 
@@ -114,6 +158,13 @@ export function loadDispatchData(): DispatchData {
   const normalized: DispatchData = {
     ...parsed,
     history: [...(parsed.history ?? [])],
+    timeEntries: (parsed.timeEntries ?? []).map((entry) => ({
+      ...entry,
+      vehicle: entry.vehicle ?? null,
+      vehicleOther: entry.vehicleOther ?? null,
+      reviewConfirmedAt: entry.reviewConfirmedAt ?? null,
+      reviewServiceDate: entry.reviewServiceDate ?? null,
+    })),
     locations: parsed.locations.map((location) => ({
       ...location,
       needsSalt: location.needsSalt ?? false,
