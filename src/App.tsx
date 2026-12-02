@@ -34,7 +34,13 @@ import {
 } from './data/driverTime';
 import { createSampleData } from './data/mockData';
 import { loadDispatchData, saveDispatchData } from './data/localData';
-import { getPreviousServiceDate, getServiceDate, isEndOfServiceDay, resetCompletedLocations } from './data/dailyReset';
+import {
+  getPreviousServiceDate,
+  getServiceDate,
+  isEndOfServiceDay,
+  resetCompletedLocations,
+  resetDispatchQueue,
+} from './data/dailyReset';
 import { getWeeklyReportCsv } from './data/weeklyReport';
 import {
   applyRealtimeChange,
@@ -468,6 +474,11 @@ function App() {
       assigned: data.locations.filter((location) => location.status === 'assigned').length,
       in_progress: data.locations.filter((location) => location.status === 'in_progress').length,
       plowed: data.locations.filter((location) => location.status === 'plowed').length,
+      queued: data.locations.filter((location) =>
+        location.status !== 'unassigned' ||
+        location.assignedDriverId !== null ||
+        Boolean(location.plowStartedAt || location.plowedAt || location.plowedByDriverId),
+      ).length,
     }),
     [data.locations],
   );
@@ -721,14 +732,13 @@ function App() {
   }
 
   function startNewDay() {
-    const completedCount = data.locations.filter((location) => location.status === 'plowed').length;
-    if (completedCount === 0) return;
+    if (counts.queued === 0) return;
     const confirmed = window.confirm(
-      `Start a new day? This keeps all locations and resets ${completedCount} completed ${completedCount === 1 ? 'location' : 'locations'} to assigned or unassigned, clearing their plow timestamps.`,
+      `Start a new day? This keeps all locations, unassigns every driver, and resets the dispatch queue for ${counts.queued} ${counts.queued === 1 ? 'location' : 'locations'}. Job history will be kept.`,
     );
     if (!confirmed) return;
 
-    commit(resetCompletedLocations(data));
+    commit(resetDispatchQueue(data));
     setCompletionUndo(null);
   }
 
@@ -1225,7 +1235,7 @@ function App() {
           <button
             type="button"
             onClick={startNewDay}
-            disabled={counts.plowed === 0}
+            disabled={counts.queued === 0}
             className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-line bg-white px-4 text-sm font-bold text-navy shadow-sm transition hover:border-teal/40 hover:text-teal disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Snowflake size={16} />

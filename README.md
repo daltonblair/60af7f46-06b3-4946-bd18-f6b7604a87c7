@@ -33,14 +33,15 @@ CSV with filterable job, employee, equipment, and time columns. Move saved
 weekly files into [`Weekly Reports/`](./Weekly%20Reports/) to archive them in
 the repository. Each location records the start and completion timestamps;
 completion also records the driver, with an Undo action for the latest
-completion. Use **New Day** to keep all locations while
-resetting completed stops and their timestamps for the next day's work.
+completion. Use **New Day** to keep all locations while unassigning every
+driver and resetting the dispatch queue; completed-job history remains intact.
 Completed stops also reset automatically at 11:59 PM Aurora time. In local
 mode, the app performs this while open and catches up on the next launch if it
 was closed at rollover. With Supabase, a scheduled database job performs the
-reset even when nobody has the app open. The reset preserves driver assignments
-and clears only the active completion status and timestamps; job history is
-kept separately.
+reset even when nobody has the app open. The automatic rollover preserves
+driver assignments and clears only the active completion status and timestamps.
+The manual **New Day** action also clears all driver assignments and resets all
+locations to unassigned; completed-job history is kept separately.
 
 In Dispatcher View, use **Add location** to create a stop with its address,
 site notes, and map coordinates. Select a location and use **Remove location**

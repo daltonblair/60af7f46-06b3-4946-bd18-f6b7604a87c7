@@ -53,3 +53,29 @@ export function resetCompletedLocations(data: DispatchData, beforeServiceDate?: 
   });
   return changed ? { ...data, locations } : data;
 }
+
+export function resetDispatchQueue(data: DispatchData): DispatchData {
+  let changed = false;
+  const locations = data.locations.map((location) => {
+    if (
+      location.status === 'unassigned' &&
+      location.assignedDriverId === null &&
+      !location.plowStartedAt &&
+      !location.plowedAt &&
+      !location.plowedByDriverId
+    ) {
+      return location;
+    }
+
+    changed = true;
+    return {
+      ...location,
+      status: 'unassigned' as const,
+      assignedDriverId: null,
+      plowStartedAt: null,
+      plowedAt: null,
+      plowedByDriverId: null,
+    };
+  });
+  return changed ? { ...data, locations } : data;
+}
