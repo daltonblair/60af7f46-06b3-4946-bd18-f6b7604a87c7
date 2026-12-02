@@ -26,7 +26,12 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { formatDriverDuration, getDriverActivityLabel, getDriverTimeTotals } from './data/driverTime';
+import {
+  formatDriverDuration,
+  getDriverActivityLabel,
+  getDriverTimeTotals,
+  getServiceWeekRange,
+} from './data/driverTime';
 import { createSampleData } from './data/mockData';
 import { loadDispatchData, saveDispatchData } from './data/localData';
 import { getPreviousServiceDate, getServiceDate, isEndOfServiceDay, resetCompletedLocations } from './data/dailyReset';
@@ -1536,7 +1541,7 @@ function App() {
           </div>
         </section>
 
-        <DriverTimeLog drivers={data.drivers} timeEntries={data.timeEntries} />
+        <DriverTimeLog data={data} />
 
         <DriverRoster
           drivers={data.drivers}
@@ -2492,23 +2497,57 @@ function DriverStopsView({
   );
 }
 
-function DriverTimeLog({
-  drivers,
-  timeEntries,
-}: {
-  drivers: Driver[];
-  timeEntries: DriverTimeEntry[];
-}) {
+function DriverTimeLog({ data }: { data: DispatchData }) {
   const [now, setNow] = useState(() => new Date());
+  const [selectedWeekStart, setSelectedWeekStart] = useState(
+    () => getServiceWeekRange(new Date()).weekStartDate,
+  );
+  const [reportError, setReportError] = useState('');
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
 
-  const sortedDrivers = [...drivers].sort((a, b) => a.name.localeCompare(b.name));
-  const sortedEntries = [...timeEntries].sort(
+  const currentWeekStart = getServiceWeekRange(now).weekStartDate;
+  const availableWeeks = useMemo(() => {
+    const weeks = new Set([currentWeekStart]);
+    for (const entry of data.timeEntries) {
+      weeks.add(getServiceWeekRange(entry.clockedInAt).weekStartDate);
+      if (entry.clockedOutAt) weeks.add(getServiceWeekRange(entry.clockedOutAt).weekStartDate);
+    }
+    for (const job of data.history) {
+      weeks.add(getServiceWeekRange(job.jobDate).weekStartDate);
+    }
+    return [...weeks].sort((a, b) => b.localeCompare(a));
+  }, [currentWeekStart, data.history, data.timeEntries]);
+
+  useEffect(() => {
+    setSelectedWeekStart(currentWeekStart);
+  }, [currentWeekStart]);
+
+  const sortedDrivers = [...data.drivers].sort((a, b) => a.name.localeCompare(b.name));
+  const sortedEntries = [...data.timeEntries].sort(
     (a, b) => Date.parse(b.clockedInAt) - Date.parse(a.clockedInAt),
   );
+  const selectedWeek = getServiceWeekRange(selectedWeekStart);
+
+  function downloadWeeklyReport() {
+    try {
+      const csv = getWeeklyReportCsv(data, selectedWeekStart, now);
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `weekly-report-${selectedWeek.weekStartDate}-to-${selectedWeek.weekEndDate}.csv`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setReportError('');
+    } catch (error) {
+      setReportError(error instanceof Error ? error.message : 'Could not create the weekly CSV report.');
+    }
+  }
 
   return (
     <section className="mt-5 overflow-hidden rounded-2xl border border-line bg-white shadow-card">
@@ -2526,10 +2565,44 @@ function DriverTimeLog({
         </div>
       </div>
 
+      <div className="flex flex-col gap-3 border-b border-line px-4 py-4 sm:flex-row sm:items-end sm:justify-between sm:px-6">
+        <label className="block w-full sm:max-w-xs">
+          <span className="mb-1.5 block text-xs font-bold text-slate-600">Report week (Aurora time)</span>
+          <select
+            value={selectedWeekStart}
+            onChange={(event) => setSelectedWeekStart(event.target.value)}
+            className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-navy outline-none focus:ring-4 focus:ring-teal-300/30"
+          >
+            {availableWeeks.map((weekStart) => {
+              const week = getServiceWeekRange(weekStart);
+              return (
+                <option key={weekStart} value={weekStart}>
+                  {formatShiftDate(`${week.weekStartDate}T12:00:00Z`)} – {formatShiftDate(`${week.weekEndDate}T12:00:00Z`)}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+        <div className="flex flex-col gap-1 sm:items-end">
+          <button
+            type="button"
+            onClick={downloadWeeklyReport}
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-navy px-4 text-sm font-extrabold text-white hover:bg-[#1a4268]"
+          >
+            <ArrowDownRight size={16} />
+            Download weekly CSV
+          </button>
+          <p className="text-[11px] text-slate-500">
+            Excel-ready; move the downloaded file to the Weekly Reports folder.
+          </p>
+        </div>
+        {reportError && <p className="text-sm font-semibold text-rose-700" role="alert">{reportError}</p>}
+      </div>
+
       <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
         {sortedDrivers.map((driver) => {
-          const totals = getDriverTimeTotals(timeEntries, driver.id, now);
-          const isClockedIn = timeEntries.some(
+          const totals = getDriverTimeTotals(data.timeEntries, driver.id, now);
+          const isClockedIn = data.timeEntries.some(
             (entry) => entry.driverId === driver.id && entry.clockedOutAt === null,
           );
           return (

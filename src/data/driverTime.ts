@@ -8,6 +8,16 @@ export interface DriverTimeTotals {
   weekMs: number;
 }
 
+export interface ServiceDayRange {
+  startMs: number;
+  endMs: number;
+}
+
+export interface ServiceWeekRange extends ServiceDayRange {
+  weekStartDate: string;
+  weekEndDate: string;
+}
+
 function getServiceMidnight(date: string): number {
   const [year, month, day] = date.split('-').map(Number);
   const target = Date.UTC(year, month - 1, day);
@@ -66,6 +76,29 @@ export function getDriverTimeTotals(
   }
 
   return { todayMs, weekMs };
+}
+
+export function getServiceDayRange(serviceDate: string): ServiceDayRange {
+  return {
+    startMs: getServiceMidnight(serviceDate),
+    endMs: getServiceMidnight(addServiceDays(serviceDate, 1)),
+  };
+}
+
+export function getServiceWeekRange(value: string | Date): ServiceWeekRange {
+  const serviceDate =
+    typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+      ? value
+      : getServiceDate(value);
+  const utcDate = new Date(`${serviceDate}T12:00:00Z`);
+  const weekStartDate = addServiceDays(serviceDate, -utcDate.getUTCDay());
+  const nextWeekStart = addServiceDays(weekStartDate, 7);
+  return {
+    weekStartDate,
+    weekEndDate: addServiceDays(nextWeekStart, -1),
+    startMs: getServiceMidnight(weekStartDate),
+    endMs: getServiceMidnight(nextWeekStart),
+  };
 }
 
 export function formatDriverDuration(milliseconds: number): string {
