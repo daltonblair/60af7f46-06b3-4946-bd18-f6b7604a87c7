@@ -33,6 +33,7 @@ import {
   getServiceWeekRange,
 } from './data/driverTime';
 import { createSampleData } from './data/mockData';
+import { getLocationImageUrl } from './data/locationImagePaths';
 import { loadDispatchData, saveDispatchData } from './data/localData';
 import {
   getPreviousServiceDate,
@@ -2422,11 +2423,73 @@ function DriverStopsView({
             </p>
           </div>
         ) : !activeTimeEntry ? (
-          <div className="rounded-xl border-2 border-dashed border-slate-300 bg-white px-5 py-8 text-center text-slate-600">
-            <Clock3 size={28} className="mx-auto text-slate-400" />
-            <p className="mt-3 text-base font-bold text-navy">Clock in to see assigned stops</p>
-            <p className="mt-1 text-sm">Your work activity and site will be recorded with this time entry.</p>
-          </div>
+          <>
+            <div className="rounded-xl border-2 border-dashed border-slate-300 bg-white px-5 py-8 text-center text-slate-600">
+              <Clock3 size={28} className="mx-auto text-slate-400" />
+              <p className="mt-3 text-base font-bold text-navy">Clock in when you are ready to start work</p>
+              <p className="mt-1 text-sm">Review your assigned stops and site photos below. Plow updates are available after clock-in.</p>
+            </div>
+            {activeStops.length > 0 && (
+              <>
+                <div className="mb-4 mt-5 flex items-center justify-between gap-3 text-navy">
+                  <h3 className="text-base font-extrabold sm:text-lg">Assigned stops</h3>
+                  <span className="rounded-full bg-white px-3 py-1.5 text-sm font-extrabold shadow-sm">
+                    {activeStops.length} {activeStops.length === 1 ? 'stop' : 'stops'}
+                  </span>
+                </div>
+                <div className="grid gap-4 xl:grid-cols-2">
+                  {activeStops.map((location) => {
+                    const imageUrl = getLocationImageUrl(location);
+                    return (
+                      <article key={location.id} className="rounded-2xl border border-slate-200 bg-white p-5 text-navy shadow-sm sm:p-6">
+                        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                          <div>
+                            <h4 className="text-xl font-extrabold leading-tight sm:text-2xl">{location.name}</h4>
+                            <p className="mt-2 flex items-start gap-2 text-base font-semibold leading-relaxed text-slate-700 sm:text-lg">
+                              <MapPin size={19} className="mt-1 shrink-0 text-teal" />
+                              {location.address}
+                            </p>
+                          </div>
+                          <span className={`inline-flex w-fit items-center gap-2 rounded-full px-3 py-2 text-xs font-extrabold ${STATUS_META[location.status].className}`}>
+                            <span className={`h-2 w-2 rounded-full ${STATUS_META[location.status].dot}`} />
+                            {STATUS_META[location.status].label}
+                          </span>
+                        </div>
+                        {imageUrl ? (
+                          <>
+                            <a
+                              href={imageUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              aria-label={`Open full-size site image for ${location.name}`}
+                              className="mt-4 block overflow-hidden rounded-xl border border-slate-200"
+                            >
+                              <img
+                                src={imageUrl}
+                                alt={`${location.name} site plan`}
+                                loading="lazy"
+                                decoding="async"
+                                className="max-h-96 w-full bg-slate-50 object-contain"
+                              />
+                            </a>
+                            <p className="mt-1 text-right text-xs text-slate-500">Tap image to zoom</p>
+                          </>
+                        ) : (
+                          <p className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">No site photo is available for this stop.</p>
+                        )}
+                        {location.notes && (
+                          <p className="mt-4 rounded-xl bg-slate-50 p-4 text-base leading-relaxed text-slate-800">
+                            <span className="mb-1 block text-xs font-extrabold uppercase tracking-wider text-slate-500">Site notes</span>
+                            {location.notes}
+                          </p>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </>
         ) : activeStops.length > 0 ? (
           <>
             <div className="mb-4 flex items-center justify-between gap-3 text-navy">
@@ -2436,58 +2499,81 @@ function DriverStopsView({
               </span>
             </div>
             <div className="grid gap-4 xl:grid-cols-2">
-              {activeStops.map((location) => (
-                <article key={location.id} className="rounded-2xl border border-slate-200 bg-white p-5 text-navy shadow-sm sm:p-6">
-                  <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-                    <div className="min-w-0">
-                      <h4 className="text-xl font-extrabold leading-tight sm:text-2xl">{location.name}</h4>
-                      <p className="mt-2 flex items-start gap-2 text-base font-semibold leading-relaxed text-slate-700 sm:text-lg">
-                        <MapPin size={19} className="mt-1 shrink-0 text-teal" />
-                        {location.address}
+              {activeStops.map((location) => {
+                const imageUrl = getLocationImageUrl(location);
+                return (
+                  <article key={location.id} className="rounded-2xl border border-slate-200 bg-white p-5 text-navy shadow-sm sm:p-6">
+                    <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+                      <div className="min-w-0">
+                        <h4 className="text-xl font-extrabold leading-tight sm:text-2xl">{location.name}</h4>
+                        <p className="mt-2 flex items-start gap-2 text-base font-semibold leading-relaxed text-slate-700 sm:text-lg">
+                          <MapPin size={19} className="mt-1 shrink-0 text-teal" />
+                          {location.address}
+                        </p>
+                      </div>
+                      <span className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
+                        <span className={`inline-flex w-fit items-center gap-2 rounded-full px-3 py-2 text-xs font-extrabold ${STATUS_META[location.status].className}`}>
+                          <span className={`h-2 w-2 rounded-full ${STATUS_META[location.status].dot}`} />
+                          {STATUS_META[location.status].label}
+                        </span>
+                        {location.needsSalt && (
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-100 px-3 py-2 text-xs font-extrabold text-orange-900">
+                            <Droplets size={14} />
+                            Needs salt
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    {imageUrl && (
+                      <>
+                        <a
+                          href={imageUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          aria-label={`Open full-size site image for ${location.name}`}
+                          className="mt-4 block overflow-hidden rounded-xl border border-slate-200"
+                        >
+                          <img
+                            src={imageUrl}
+                            alt={`${location.name} site plan`}
+                            loading="lazy"
+                            decoding="async"
+                            className="max-h-96 w-full bg-slate-50 object-contain"
+                          />
+                        </a>
+                        <p className="mt-1 text-right text-xs text-slate-500">Tap image to zoom</p>
+                      </>
+                    )}
+                    <div className="mt-5 min-h-20 rounded-xl bg-slate-50 p-4">
+                      <p className="text-xs font-extrabold uppercase tracking-wider text-slate-500">Site notes</p>
+                      <p className="mt-1.5 text-base leading-relaxed text-slate-800">
+                        {location.notes || 'No special instructions for this stop.'}
                       </p>
                     </div>
-                    <span className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
-                      <span className={`inline-flex w-fit items-center gap-2 rounded-full px-3 py-2 text-xs font-extrabold ${STATUS_META[location.status].className}`}>
-                        <span className={`h-2 w-2 rounded-full ${STATUS_META[location.status].dot}`} />
-                        {STATUS_META[location.status].label}
-                      </span>
-                      {location.needsSalt && (
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-100 px-3 py-2 text-xs font-extrabold text-orange-900">
-                          <Droplets size={14} />
-                          Needs salt
-                        </span>
-                      )}
-                    </span>
-                  </div>
-                  <div className="mt-5 min-h-20 rounded-xl bg-slate-50 p-4">
-                    <p className="text-xs font-extrabold uppercase tracking-wider text-slate-500">Site notes</p>
-                    <p className="mt-1.5 text-base leading-relaxed text-slate-800">
-                      {location.notes || 'No special instructions for this stop.'}
-                    </p>
-                  </div>
-                  {(location.plowStartedAt || location.plowedAt) && (
-                    <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm font-bold text-slate-600">
-                      {location.plowStartedAt && <span>Started: {formatTime(location.plowStartedAt)}</span>}
-                      {location.plowedAt && <span>Completed: {formatTime(location.plowedAt)}</span>}
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => location.status === 'assigned' ? onStart(location.id) : onComplete(location.id)}
-                    aria-label={location.status === 'assigned' ? `Start plowing at ${location.name}` : `Mark ${location.name} as plowed`}
-                    className={`mt-5 flex min-h-16 w-full items-center justify-center gap-3 rounded-xl px-5 py-4 text-lg font-extrabold text-white shadow-md transition active:scale-[0.99] focus-visible:outline-none focus-visible:ring-4 sm:text-xl ${
-                      location.status === 'assigned'
-                        ? 'bg-navy hover:bg-[#1a4268] focus-visible:ring-blue-400/50'
-                        : 'bg-emerald-700 hover:bg-emerald-800 focus-visible:ring-emerald-400/50'
-                    }`}
-                  >
-                    {location.status === 'assigned'
-                      ? <Truck size={24} strokeWidth={2.5} />
-                      : <CheckCircle2 size={24} strokeWidth={2.5} />}
-                    {location.status === 'assigned' ? 'Start Plowing' : 'Mark as Plowed'}
-                  </button>
-                </article>
-              ))}
+                    {(location.plowStartedAt || location.plowedAt) && (
+                      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm font-bold text-slate-600">
+                        {location.plowStartedAt && <span>Started: {formatTime(location.plowStartedAt)}</span>}
+                        {location.plowedAt && <span>Completed: {formatTime(location.plowedAt)}</span>}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => location.status === 'assigned' ? onStart(location.id) : onComplete(location.id)}
+                      aria-label={location.status === 'assigned' ? `Start plowing at ${location.name}` : `Mark ${location.name} as plowed`}
+                      className={`mt-5 flex min-h-16 w-full items-center justify-center gap-3 rounded-xl px-5 py-4 text-lg font-extrabold text-white shadow-md transition active:scale-[0.99] focus-visible:outline-none focus-visible:ring-4 sm:text-xl ${
+                        location.status === 'assigned'
+                          ? 'bg-navy hover:bg-[#1a4268] focus-visible:ring-blue-400/50'
+                          : 'bg-emerald-700 hover:bg-emerald-800 focus-visible:ring-emerald-400/50'
+                      }`}
+                    >
+                      {location.status === 'assigned'
+                        ? <Truck size={24} strokeWidth={2.5} />
+                        : <CheckCircle2 size={24} strokeWidth={2.5} />}
+                      {location.status === 'assigned' ? 'Start Plowing' : 'Mark as Plowed'}
+                    </button>
+                  </article>
+                );
+              })}
             </div>
           </>
         ) : (
