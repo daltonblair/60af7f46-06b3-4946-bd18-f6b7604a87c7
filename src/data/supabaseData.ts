@@ -24,7 +24,7 @@ interface PlowLocationRow {
   id: string;
   name: string;
   address: string;
-  image_url: string | null;
+  image_url?: string | null;
   latitude: number;
   longitude: number;
   status: PlowLocation['status'];
@@ -80,6 +80,33 @@ export type DispatchRealtimeChange =
   | { table: 'driver_time_entries'; event: 'INSERT' | 'UPDATE'; timeEntry: DriverTimeEntry }
   | { table: 'driver_time_entries'; event: 'DELETE'; id: string };
 
+const LOCATION_SELECT_WITH_IMAGE =
+  'id,name,address,image_url,latitude,longitude,status,needs_salt,assigned_driver_id,notes,plow_started_at,plowed_at,plowed_by_driver_id';
+const LOCATION_SELECT_WITHOUT_IMAGE =
+  'id,name,address,latitude,longitude,status,needs_salt,assigned_driver_id,notes,plow_started_at,plowed_at,plowed_by_driver_id';
+let locationImageColumnAvailable: boolean | null = null;
+
+export function getLocationImageSyncWarning(): string {
+  return locationImageColumnAvailable === false
+    ? 'Cloud data is syncing, but location images will not sync until the location-image migration is applied in Supabase.'
+    : '';
+}
+
+function isMissingLocationImageColumn(error: { code?: string; message?: string; details?: string; hint?: string }): boolean {
+  const message = [error.message, error.details, error.hint].filter(Boolean).join(' ').toLowerCase();
+  return message.includes('image_url') && (
+    error.code === '42703' ||
+    error.code === 'PGRST204' ||
+    /does not exist|could not find|schema cache|not found/.test(message)
+  );
+}
+
+function omitLocationImageUrl(row: PlowLocationRow): Omit<PlowLocationRow, 'image_url'> {
+  const rowWithoutImage = { ...row };
+  delete rowWithoutImage.image_url;
+  return rowWithoutImage;
+}
+
 function toDriverRow(driver: Driver): DriverRow {
   return { ...driver };
 }
@@ -89,11 +116,10 @@ function fromDriverRow(row: DriverRow): Driver {
 }
 
 function toLocationRow(location: PlowLocation): PlowLocationRow {
-  return {
+  const row: PlowLocationRow = {
     id: location.id,
     name: location.name,
     address: location.address,
-    image_url: location.imageUrl,
     latitude: location.latitude,
     longitude: location.longitude,
     status: location.status,
@@ -104,6 +130,8 @@ function toLocationRow(location: PlowLocation): PlowLocationRow {
     plowed_at: location.plowedAt,
     plowed_by_driver_id: location.plowedByDriverId,
   };
+  if (locationImageColumnAvailable !== false) row.image_url = location.imageUrl;
+  return row;
 }
 
 function fromLocationRow(row: PlowLocationRow): PlowLocation {
@@ -299,7 +327,6 @@ function readQueue(): PendingChange[] {
         ...change,
         row: {
           ...change.row,
-          image_url: change.row.image_url ?? null,
           needs_salt: change.row.needs_salt ?? false,
           plow_started_at: change.row.plow_started_at ?? null,
         },
@@ -389,11 +416,11 @@ function mergePendingChanges(data: DispatchData, queue: PendingChange[]): Dispat
 export async function loadSupabaseDispatchData(): Promise<DispatchData> {
   if (!supabaseClient) throw new Error('Supabase is not configured.');
 
-  const [driversResult, locationsResult, historyResult, timeEntriesResult] = await Promise.all([
+  const [driversResult, initialLocationsResult, historyResult, timeEntriesResult] = await Promise.all([
     supabaseClient.from('drivers').select('id,name,phone,active').order('name'),
     supabaseClient
       .from('plow_locations')
-      .select('id,name,address,image_url,latitude,longitude,status,needs_salt,assigned_driver_id,notes,plow_started_at,plowed_at,plowed_by_driver_id')
+      .select(LOCATION_SELECT_WITH_IMAGE)
       .order('name'),
     supabaseClient
       .from('plow_job_history')
@@ -405,13 +432,27 @@ export async function loadSupabaseDispatchData(): Promise<DispatchData> {
       .order('clocked_in_at'),
   ]);
   if (driversResult.error) throw driversResult.error;
-  if (locationsResult.error) throw locationsResult.error;
+  let locationRows: PlowLocationRow[];
+  if (initialLocationsResult.error && isMissingLocationImageColumn(initialLocationsResult.error)) {
+    locationImageColumnAvailable = false;
+    const fallbackLocationsResult = await supabaseClient
+      .from('plow_locations')
+      .select(LOCATION_SELECT_WITHOUT_IMAGE)
+      .order('name');
+    if (fallbackLocationsResult.error) throw fallbackLocationsResult.error;
+    locationRows = fallbackLocationsResult.data ?? [];
+  } else if (initialLocationsResult.error) {
+    throw initialLocationsResult.error;
+  } else {
+    locationImageColumnAvailable = true;
+    locationRows = initialLocationsResult.data ?? [];
+  }
   if (historyResult.error) throw historyResult.error;
   if (timeEntriesResult.error) throw timeEntriesResult.error;
 
   const remoteData: DispatchData = {
     drivers: (driversResult.data ?? []).map((row) => fromDriverRow(row as DriverRow)),
-    locations: (locationsResult.data ?? []).map((row) => fromLocationRow(row as PlowLocationRow)),
+    locations: locationRows.map((row) => fromLocationRow(row as PlowLocationRow)),
     history: (historyResult.data ?? []).map((row) => fromHistoryRow(row as PlowJobHistoryRow)),
     timeEntries: (timeEntriesResult.data ?? []).map((row) => fromDriverTimeEntryRow(row as DriverTimeEntryRow)),
   };
@@ -460,7 +501,10 @@ export function flushPendingChanges(): Promise<void> {
           }
           result = updateResult;
         } else {
-          result = await supabaseClient.from('plow_locations').upsert(change.row);
+          const row = locationImageColumnAvailable === false
+            ? omitLocationImageUrl(change.row)
+            : change.row;
+          result = await supabaseClient.from('plow_locations').upsert(row);
         }
       } else if (change.table === 'plow_job_history') {
         result = await supabaseClient.from('plow_job_history').upsert(change.row);
