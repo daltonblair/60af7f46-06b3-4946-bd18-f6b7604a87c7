@@ -1,4 +1,4 @@
-import { createSampleData, SAMPLE_DRIVERS } from './mockData';
+import { createSampleData, SAMPLE_DRIVERS, SAMPLE_LOCATIONS } from './mockData';
 import { getServiceDate } from './dailyReset';
 import type {
   DispatchData,
@@ -13,6 +13,11 @@ import type {
 const STORAGE_KEY = 'aurora-snow-ops:dispatch-v1';
 const DRIVER_ROSTER_VERSION_KEY = 'aurora-snow-ops:driver-roster-version';
 const DRIVER_ROSTER_VERSION = '2';
+const LOCATION_ROSTER_VERSION_KEY = 'aurora-snow-ops:location-roster-version';
+const LOCATION_ROSTER_VERSION = '2';
+const ANYTIME_FITNESS_ADDRESS_VERSION_KEY = 'aurora-snow-ops:anytime-fitness-address-version';
+const ANYTIME_FITNESS_ADDRESS_VERSION = '1';
+const ANYTIME_FITNESS_ADDRESS = '102 Sycamore Dr, Aurora IN 47001';
 const STATUSES: PlowStatus[] = ['unassigned', 'assigned', 'in_progress', 'plowed'];
 const DRIVER_ACTIVITIES: DriverActivity[] = ['traveling_to_site', 'plowing', 'salting'];
 const DRIVER_VEHICLES: DriverVehicle[] = ['skid_steer', 'white_truck', 'dump_truck', 'other'];
@@ -72,6 +77,7 @@ function isPlowLocation(value: unknown): value is PlowLocation {
     typeof location.id === 'string' &&
     typeof location.name === 'string' &&
     typeof location.address === 'string' &&
+    (typeof location.imageUrl === 'string' || location.imageUrl === null || location.imageUrl === undefined) &&
     typeof location.latitude === 'number' &&
     typeof location.longitude === 'number' &&
     typeof location.status === 'string' &&
@@ -141,6 +147,8 @@ export function loadDispatchData(): DispatchData {
   const saved = window.localStorage.getItem(STORAGE_KEY);
   if (saved === null) {
     window.localStorage.setItem(DRIVER_ROSTER_VERSION_KEY, DRIVER_ROSTER_VERSION);
+    window.localStorage.setItem(LOCATION_ROSTER_VERSION_KEY, LOCATION_ROSTER_VERSION);
+    window.localStorage.setItem(ANYTIME_FITNESS_ADDRESS_VERSION_KEY, ANYTIME_FITNESS_ADDRESS_VERSION);
     return createSampleData();
   }
 
@@ -167,6 +175,7 @@ export function loadDispatchData(): DispatchData {
     })),
     locations: parsed.locations.map((location) => ({
       ...location,
+      imageUrl: location.imageUrl ?? null,
       needsSalt: location.needsSalt ?? false,
       plowStartedAt: location.plowStartedAt ?? null,
     })),
@@ -194,12 +203,32 @@ export function loadDispatchData(): DispatchData {
   }
   const rosterMigrationPending =
     window.localStorage.getItem(DRIVER_ROSTER_VERSION_KEY) !== DRIVER_ROSTER_VERSION;
-  const migrated = rosterMigrationPending ? replaceSampleDrivers(normalized) : normalized;
+  const locationsMigrationPending =
+    window.localStorage.getItem(LOCATION_ROSTER_VERSION_KEY) !== LOCATION_ROSTER_VERSION;
+  const anytimeFitnessAddressMigrationPending =
+    window.localStorage.getItem(ANYTIME_FITNESS_ADDRESS_VERSION_KEY) !== ANYTIME_FITNESS_ADDRESS_VERSION;
+  const driversMigrated = rosterMigrationPending ? replaceSampleDrivers(normalized) : normalized;
+  const locationsMigrated = locationsMigrationPending
+    ? SAMPLE_LOCATIONS.map((location) => ({ ...location }))
+    : anytimeFitnessAddressMigrationPending
+      ? driversMigrated.locations.map((location) =>
+          location.id === 'loc-anytime-fitness'
+            ? { ...location, address: ANYTIME_FITNESS_ADDRESS }
+            : location,
+        )
+      : driversMigrated.locations;
+  const migrated = { ...driversMigrated, locations: locationsMigrated };
   if (JSON.stringify(parsed) !== JSON.stringify(migrated)) {
     saveDispatchData(migrated);
   }
   if (rosterMigrationPending) {
     window.localStorage.setItem(DRIVER_ROSTER_VERSION_KEY, DRIVER_ROSTER_VERSION);
+  }
+  if (locationsMigrationPending) {
+    window.localStorage.setItem(LOCATION_ROSTER_VERSION_KEY, LOCATION_ROSTER_VERSION);
+  }
+  if (anytimeFitnessAddressMigrationPending) {
+    window.localStorage.setItem(ANYTIME_FITNESS_ADDRESS_VERSION_KEY, ANYTIME_FITNESS_ADDRESS_VERSION);
   }
   return migrated;
 }

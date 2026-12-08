@@ -11,6 +11,7 @@ type PlowLocationRow = {
   id: string;
   name: string;
   address: string;
+  image_url: string | null;
   latitude: number;
   longitude: number;
   status: 'unassigned' | 'assigned' | 'in_progress' | 'plowed';

@@ -9,6 +9,7 @@ create table if not exists public.plow_locations (
   id text primary key,
   name text not null,
   address text not null,
+  image_url text,
   latitude double precision not null,
   longitude double precision not null,
   status text not null check (status in ('unassigned', 'assigned', 'in_progress', 'plowed')),
@@ -105,7 +106,8 @@ end
 $$;
 
 alter table public.plow_locations
-  add column if not exists needs_salt boolean not null default false;
+  add column if not exists needs_salt boolean not null default false,
+  add column if not exists image_url text;
 
 alter table public.plow_locations
   add column if not exists plow_started_at timestamptz;
@@ -126,6 +128,54 @@ alter table public.drivers enable row level security;
 alter table public.plow_locations enable row level security;
 alter table public.plow_job_history enable row level security;
 alter table public.driver_time_entries enable row level security;
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('location-images', 'location-images', true, 262144, array['image/jpeg'])
+on conflict (id) do update
+set public = excluded.public,
+    file_size_limit = excluded.file_size_limit,
+    allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "Dispatch users can read location images" on storage.objects;
+drop policy if exists "Dispatchers can upload location images" on storage.objects;
+drop policy if exists "Dispatchers can update location images" on storage.objects;
+drop policy if exists "Dispatchers can delete location images" on storage.objects;
+create policy "Dispatch users can read location images"
+  on storage.objects
+  for select
+  to authenticated
+  using (
+    bucket_id = 'location-images'
+    and (auth.jwt() -> 'app_metadata' ->> 'dispatch_role') in ('dispatcher', 'driver')
+  );
+create policy "Dispatchers can upload location images"
+  on storage.objects
+  for insert
+  to authenticated
+  with check (
+    bucket_id = 'location-images'
+    and (auth.jwt() -> 'app_metadata' ->> 'dispatch_role') = 'dispatcher'
+  );
+create policy "Dispatchers can update location images"
+  on storage.objects
+  for update
+  to authenticated
+  using (
+    bucket_id = 'location-images'
+    and (auth.jwt() -> 'app_metadata' ->> 'dispatch_role') = 'dispatcher'
+  )
+  with check (
+    bucket_id = 'location-images'
+    and (auth.jwt() -> 'app_metadata' ->> 'dispatch_role') = 'dispatcher'
+  );
+create policy "Dispatchers can delete location images"
+  on storage.objects
+  for delete
+  to authenticated
+  using (
+    bucket_id = 'location-images'
+    and (auth.jwt() -> 'app_metadata' ->> 'dispatch_role') = 'dispatcher'
+  );
 
 drop policy if exists "Authenticated dispatch users can manage drivers" on public.drivers;
 drop policy if exists "Dispatchers can manage driver roster" on public.drivers;
@@ -304,41 +354,23 @@ on conflict (id) do update
 set name = excluded.name, phone = excluded.phone, active = excluded.active;
 
 insert into public.plow_locations (
-  id, name, address, latitude, longitude, status, assigned_driver_id,
+  id, name, address, latitude, longitude, status, needs_salt, assigned_driver_id,
   notes, plow_started_at, plowed_at, plowed_by_driver_id
 )
 values
-  (
-    'loc-downtown', 'Downtown Aurora', 'Main Street & 2nd Street, Aurora, IN',
-    39.0582, -84.9019, 'in_progress', 'driver-maya',
-    'Prioritize sidewalks and the library entrance.', now() - interval '16 minutes', null, null
-  ),
-  (
-    'loc-city-hall', 'Aurora City Hall', '235 Main Street, Aurora, IN',
-    39.0572, -84.9012, 'assigned', 'driver-eli',
-    'Clear front parking spaces before 7 AM.', null, null, null
-  ),
-  (
-    'loc-riverfront', 'Riverfront Park', 'Westside Drive, Aurora, IN',
-    39.061, -84.9051, 'unassigned', null,
-    'Watch for drifting near the river trail.', null, null, null
-  ),
-  (
-    'loc-school', 'South Dearborn Campus', '5770 Highlander Place, Aurora, IN',
-    39.0761, -84.9175, 'plowed', 'driver-jordan',
-    'Bus loop and north lot are clear.', now() - interval '52 minutes',
-    now() - interval '28 minutes', 'driver-jordan'
-  ),
-  (
-    'loc-clinic', 'Community Health Center', '100 Industrial Drive, Aurora, IN',
-    39.0518, -84.8926, 'unassigned', null,
-    'Keep the patient drop-off lane open.', null, null, null
-  ),
-  (
-    'loc-us50', 'US-50 Service Corridor', 'US-50 & Sunnyside Avenue, Aurora, IN',
-    39.0448, -84.9086, 'assigned', 'driver-eli',
-    'Check the west entrance for packed snow.', null, null, null
-  )
+  ('loc-bomgaars', 'Bomgaars', 'Address needed - verify before dispatch', 39.0582, -84.9019, 'unassigned', false, null, 'Add the verified street address and map pin before dispatch.', null, null, null),
+  ('loc-eads-holding-dollar-tree', 'Eads Holding LLC (Dollar Tree)', 'Address needed - verify before dispatch', 39.0582, -84.9019, 'unassigned', false, null, 'Add the verified street address and map pin before dispatch.', null, null, null),
+  ('loc-tidal-wave-carwash', 'Tidal Wave Carwash', 'Address needed - verify before dispatch', 39.0582, -84.9019, 'unassigned', false, null, 'Add the verified street address and map pin before dispatch.', null, null, null),
+  ('loc-anytime-fitness', 'Anytime Fitness', '102 Sycamore Dr, Aurora IN 47001', 39.0582, -84.9019, 'unassigned', false, null, 'Add the verified street address and map pin before dispatch.', null, null, null),
+  ('loc-verizon-plaza', 'Verizon Plaza "Shiv Plaza LLC"', 'Address needed - verify before dispatch', 39.0582, -84.9019, 'unassigned', false, null, 'Add the verified street address and map pin before dispatch.', null, null, null),
+  ('loc-dearborn-co-animal-clinic', 'Dearborn Co Animal Clinic', 'Address needed - verify before dispatch', 39.0582, -84.9019, 'unassigned', false, null, 'Add the verified street address and map pin before dispatch.', null, null, null),
+  ('loc-fortis-security-products', 'Fortis Security Products', 'Address needed - verify before dispatch', 39.0582, -84.9019, 'unassigned', false, null, 'Add the verified street address and map pin before dispatch.', null, null, null),
+  ('loc-indiana-treatment-center', 'Indiana Treatment Center', 'Address needed - verify before dispatch', 39.0582, -84.9019, 'unassigned', false, null, 'Add the verified street address and map pin before dispatch.', null, null, null),
+  ('loc-church-of-christ', 'Church of Christ', 'Address needed - verify before dispatch', 39.0582, -84.9019, 'unassigned', false, null, 'Add the verified street address and map pin before dispatch.', null, null, null),
+  ('loc-edward-jones-bank-tpra', 'Edward Jones Bank - TPRA LLC', 'Address needed - verify before dispatch', 39.0582, -84.9019, 'unassigned', false, null, 'Add the verified street address and map pin before dispatch.', null, null, null),
+  ('loc-koma-precision', 'Koma Precision INC', 'Address needed - verify before dispatch', 39.0582, -84.9019, 'unassigned', false, null, 'Add the verified street address and map pin before dispatch.', null, null, null),
+  ('loc-miami-fort-power-plant', 'Miami Fort Power Plant', 'Address needed - verify before dispatch', 39.0582, -84.9019, 'unassigned', false, null, 'Add the verified street address and map pin before dispatch.', null, null, null),
+  ('loc-ridgewood', 'Ridgewood', 'Address needed - verify before dispatch', 39.0582, -84.9019, 'unassigned', false, null, 'Add the verified street address and map pin before dispatch.', null, null, null)
 on conflict (id) do nothing;
 
 insert into public.plow_job_history (
@@ -359,6 +391,16 @@ from public.plow_locations as location
 left join public.drivers as driver on driver.id = location.plowed_by_driver_id
 where location.status = 'plowed' and location.plowed_at is not null
 on conflict (id) do nothing;
+
+delete from public.plow_locations
+where id in (
+  'loc-downtown',
+  'loc-city-hall',
+  'loc-riverfront',
+  'loc-school',
+  'loc-clinic',
+  'loc-us50'
+);
 
 do $$
 begin

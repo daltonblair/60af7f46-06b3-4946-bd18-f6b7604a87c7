@@ -11,6 +11,7 @@ export interface PlowLocation {
   id: string;
   name: string;
   address: string;
+  imageUrl: string | null;
   latitude: number;
   longitude: number;
   status: PlowStatus;

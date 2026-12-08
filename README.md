@@ -44,11 +44,20 @@ The manual **New Day** action also clears all driver assignments and resets all
 locations to unassigned; completed-job history is kept separately.
 
 In Dispatcher View, use **Add location** to create a stop with its address,
-site notes, and map coordinates. Select a location and use **Remove location**
-to delete it after confirmation. Dispatchers can assign drivers and edit
-locations; job progress, including starting and completing stops, is controlled
-from Driver View. These changes are saved locally and synced to Supabase when
-configured.
+site notes, and optional site image. Coordinates are looked up automatically
+from the address using OpenStreetMap when you leave the address field, and can
+still be adjusted manually. The address is sent to OpenStreetMap for lookup.
+Select a location and choose **Edit location** to update those details or
+replace its image.
+Supported images are JPG, PNG, and WebP; they are resized and compressed before
+being saved. Local mode keeps the compressed image in browser storage. With
+Supabase, images are uploaded to the public `location-images` Storage bucket;
+dispatcher-only policies control uploads, while bucket URLs are publicly
+readable. Run the location-image migration on existing projects before using
+cloud image uploads. Select **Remove location** to delete a stop after
+confirmation. Dispatchers can assign drivers and edit locations; job progress,
+including starting and completing stops, is controlled from Driver View. These
+changes are saved locally and synced to Supabase when configured.
 
 ## Supabase setup
 
@@ -64,9 +73,18 @@ configured.
    [`supabase/migrations/20261202152400_driver_time_tracking.sql`](./supabase/migrations/20261202152400_driver_time_tracking.sql),
    then
    [`supabase/migrations/20261202153500_driver_vehicle_and_review.sql`](./supabase/migrations/20261202153500_driver_vehicle_and_review.sql).
-   These migrations apply security/history changes without resetting your
-   driver roster or locations, install the daily rollover job, and add driver
-   time, vehicle, and end-of-day review fields.
+   For an existing project, also run
+   [`supabase/migrations/20261204120000_replace_dispatch_locations.sql`](./supabase/migrations/20261204120000_replace_dispatch_locations.sql)
+   to replace the old sample stops while preserving completed-job history.
+   Run
+   [`supabase/migrations/20261207180000_location_images.sql`](./supabase/migrations/20261207180000_location_images.sql)
+   to add the location image field, create the Storage bucket, and apply upload
+   policies. Run
+   [`supabase/migrations/20261207190000_update_anytime_fitness_address.sql`](./supabase/migrations/20261207190000_update_anytime_fitness_address.sql)
+   to update the Anytime Fitness address.
+   The earlier migrations apply security/history changes without resetting
+   your driver roster or locations, install the daily rollover job, and add
+   driver time, vehicle, and end-of-day review fields.
 2. Create dispatcher and driver accounts in Supabase Authentication.
    Set the dispatcher account's password there; the password is handled by
    Supabase Auth and is never embedded in the frontend.
@@ -124,6 +142,25 @@ the dispatcher totals use a Sunday-to-Saturday week. The History tab keeps a sep
 of each completed job, grouped by service date and location, newest dates first;
 these records remain after **New Day** and automatic daily resets. The map
 provider values in `.env.example` remain optional.
+
+The weekly Excel-compatible CSV can also be exported automatically by the
+Windows Task Scheduler task **Fehling Weekly Dispatch CSV**. It runs Mondays at
+12:05 AM Eastern time and saves the previous Sunday-to-Saturday report as
+`Fehling_Weekly_Report_<week-ending-date>.csv` in `D:\Fehling\CSV Reports`.
+It does not overwrite an existing report. The task requires this Windows user
+to be signed in, the computer to be on, and Supabase to be reachable; missed
+runs are retried when the task becomes available. It reads Supabase using the
+local `SUPABASE_SERVICE_ROLE_KEY` in `.env` for read-only report queries. Keep
+that key private and out of the frontend bundle and source control. To run an
+export manually:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\export-weekly-report.ps1
+```
+
+The sample locations have placeholder addresses and share an approximate
+Aurora map-center pin until their actual addresses and coordinates are entered.
+Verify each address and pin before dispatching drivers.
 
 ## Build
 

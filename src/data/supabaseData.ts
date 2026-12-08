@@ -4,6 +4,14 @@ import { supabaseClient } from './supabaseClient';
 import type { DispatchData, Driver, DriverTimeEntry, PlowJobHistory, PlowLocation } from '../types';
 
 const QUEUE_KEY = 'aurora-snow-ops:sync-queue-v1';
+const REPLACED_SAMPLE_LOCATION_IDS = new Set([
+  'loc-downtown',
+  'loc-city-hall',
+  'loc-riverfront',
+  'loc-school',
+  'loc-clinic',
+  'loc-us50',
+]);
 
 interface DriverRow {
   id: string;
@@ -16,6 +24,7 @@ interface PlowLocationRow {
   id: string;
   name: string;
   address: string;
+  image_url: string | null;
   latitude: number;
   longitude: number;
   status: PlowLocation['status'];
@@ -84,6 +93,7 @@ function toLocationRow(location: PlowLocation): PlowLocationRow {
     id: location.id,
     name: location.name,
     address: location.address,
+    image_url: location.imageUrl,
     latitude: location.latitude,
     longitude: location.longitude,
     status: location.status,
@@ -101,6 +111,7 @@ function fromLocationRow(row: PlowLocationRow): PlowLocation {
     id: row.id,
     name: row.name,
     address: row.address,
+    imageUrl: row.image_url ?? null,
     latitude: row.latitude,
     longitude: row.longitude,
     status: row.status,
@@ -253,6 +264,7 @@ function isPendingChange(value: unknown): value is PendingChange {
     change.table === 'plow_locations' &&
     typeof row.name === 'string' &&
     typeof row.address === 'string' &&
+    (typeof row.image_url === 'string' || row.image_url === null || row.image_url === undefined) &&
     typeof row.latitude === 'number' &&
     typeof row.longitude === 'number' &&
     typeof row.status === 'string' &&
@@ -278,7 +290,7 @@ function readQueue(): PendingChange[] {
   if (!Array.isArray(parsed) || !parsed.every(isPendingChange)) {
     throw new Error('The saved sync queue has an invalid shape. Keep this browser data and contact your administrator.');
   }
-  return parsed.map((change) => {
+  const queue = parsed.map((change) => {
     if ('deleted' in change) {
       return change;
     }
@@ -287,6 +299,7 @@ function readQueue(): PendingChange[] {
         ...change,
         row: {
           ...change.row,
+          image_url: change.row.image_url ?? null,
           needs_salt: change.row.needs_salt ?? false,
           plow_started_at: change.row.plow_started_at ?? null,
         },
@@ -306,6 +319,11 @@ function readQueue(): PendingChange[] {
     }
     return change;
   });
+  const currentQueue = queue.filter(
+    (change) => change.table !== 'plow_locations' || !REPLACED_SAMPLE_LOCATION_IDS.has(getChangeId(change)),
+  );
+  if (currentQueue.length !== queue.length) writeQueue(currentQueue);
+  return currentQueue;
 }
 
 function writeQueue(queue: PendingChange[]): void {
@@ -375,7 +393,7 @@ export async function loadSupabaseDispatchData(): Promise<DispatchData> {
     supabaseClient.from('drivers').select('id,name,phone,active').order('name'),
     supabaseClient
       .from('plow_locations')
-      .select('id,name,address,latitude,longitude,status,needs_salt,assigned_driver_id,notes,plow_started_at,plowed_at,plowed_by_driver_id')
+      .select('id,name,address,image_url,latitude,longitude,status,needs_salt,assigned_driver_id,notes,plow_started_at,plowed_at,plowed_by_driver_id')
       .order('name'),
     supabaseClient
       .from('plow_job_history')

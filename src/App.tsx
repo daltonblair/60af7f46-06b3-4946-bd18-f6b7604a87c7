@@ -11,9 +11,11 @@ import {
   Clock3,
   CloudSnow,
   Droplets,
+  ImagePlus,
   MapPin,
   LockKeyhole,
   Navigation,
+  Pencil,
   Phone,
   Plus,
   Search,
@@ -33,7 +35,6 @@ import {
   getServiceWeekRange,
 } from './data/driverTime';
 import { createSampleData } from './data/mockData';
-import { getLocationImageUrl } from './data/locationImagePaths';
 import { loadDispatchData, saveDispatchData } from './data/localData';
 import {
   getPreviousServiceDate,
@@ -43,6 +44,9 @@ import {
   resetDispatchQueue,
 } from './data/dailyReset';
 import { getWeeklyReportCsv } from './data/weeklyReport';
+import { removeLocationImage, saveLocationImage } from './data/locationImages';
+import { getLocationImageUrl } from './data/locationImagePaths';
+import { geocodeAddress, type GeoCoordinates } from './data/geocoding';
 import {
   applyRealtimeChange,
   flushPendingChanges,
@@ -74,12 +78,14 @@ type LocationFilter = 'all' | 'needs_plowing' | 'assigned' | 'completed';
 type ViewMode = 'dispatcher' | 'driver';
 type MainTab = 'dispatch' | 'history';
 
-interface NewLocationDetails {
+interface LocationFormValues {
   name: string;
   address: string;
   latitude: number;
   longitude: number;
   notes: string;
+  imageUrl: string | null;
+  imageFile: File | null;
 }
 
 interface CompletionUndo {
@@ -257,7 +263,7 @@ function scopeDataToDriver(data: DispatchData, driverId: string): DispatchData {
 
 function App() {
   const [data, setData] = useState<DispatchData>(() => createSampleData());
-  const [selectedId, setSelectedId] = useState('loc-downtown');
+  const [selectedId, setSelectedId] = useState('loc-bomgaars');
   const [viewMode, setViewMode] = useState<ViewMode>('dispatcher');
   const [mainTab, setMainTab] = useState<MainTab>('dispatch');
   const [driverFilterId, setDriverFilterId] = useState('');
@@ -656,9 +662,9 @@ function App() {
     }
   }
 
-  function updateLocation(locationId: string, changes: Partial<PlowLocation>) {
+  function updateLocation(locationId: string, changes: Partial<PlowLocation>): boolean {
     const current = data.locations.find((location) => location.id === locationId);
-    if (!current) return;
+    if (!current) return false;
 
     const nextLocation: PlowLocation = { ...current, ...changes };
     const changedAt = new Date().toISOString();
@@ -683,7 +689,7 @@ function App() {
       changes.status === 'plowed' && current.status !== 'plowed'
         ? createJobHistoryEntry(nextLocation, data.drivers, nextLocation.plowStartedAt, nextLocation.plowedAt!)
         : null;
-    commit({
+    return commit({
       ...data,
       locations: data.locations.map((location) => (location.id === locationId ? nextLocation : location)),
       history: newHistoryEntry ? [...data.history, newHistoryEntry] : data.history,
@@ -701,10 +707,19 @@ function App() {
     updateLocation(location.id, changes);
   }
 
-  function addLocation(details: NewLocationDetails) {
+  async function addLocation(details: LocationFormValues) {
+    const id = `loc-${crypto.randomUUID()}`;
+    const imageUrl = details.imageFile
+      ? await saveLocationImage(id, details.imageFile)
+      : details.imageUrl;
     const location: PlowLocation = {
-      id: `loc-${crypto.randomUUID()}`,
-      ...details,
+      id,
+      name: details.name,
+      address: details.address,
+      imageUrl,
+      latitude: details.latitude,
+      longitude: details.longitude,
+      notes: details.notes,
       status: 'unassigned',
       needsSalt: false,
       assignedDriverId: null,
@@ -712,9 +727,30 @@ function App() {
       plowedAt: null,
       plowedByDriverId: null,
     };
-    commit({ ...data, locations: [...data.locations, location] });
+    const saved = commit({ ...data, locations: [...data.locations, location] });
+    if (!saved) throw new Error('Could not save this location in this browser.');
     setSelectedId(location.id);
     setShowLocationForm(false);
+  }
+
+  async function editLocation(locationId: string, details: LocationFormValues) {
+    const current = data.locations.find((location) => location.id === locationId);
+    if (!current) throw new Error('This location is no longer available.');
+    const imageUrl = details.imageFile
+      ? await saveLocationImage(locationId, details.imageFile)
+      : details.imageUrl;
+    if (!details.imageFile && !details.imageUrl && current.imageUrl) {
+      await removeLocationImage(locationId, current.imageUrl);
+    }
+    const saved = updateLocation(locationId, {
+      name: details.name,
+      address: details.address,
+      imageUrl,
+      latitude: details.latitude,
+      longitude: details.longitude,
+      notes: details.notes,
+    });
+    if (!saved) throw new Error('Could not save this location in this browser.');
   }
 
   function removeLocation(location: PlowLocation) {
@@ -1293,7 +1329,7 @@ function App() {
 
           {showLocationForm && (
             <div className="border-b border-line bg-slate-50/60 p-4 sm:p-5 lg:px-6">
-              <AddLocationForm onAdd={addLocation} onCancel={() => setShowLocationForm(false)} />
+              <LocationForm onSave={addLocation} onCancel={() => setShowLocationForm(false)} />
             </div>
           )}
 
@@ -1451,10 +1487,12 @@ function App() {
               <div className="border-b border-line p-4 sm:p-5">
                 {selectedLocation ? (
                   <LocationDetails
+                    key={selectedLocation.id}
                     location={selectedLocation}
                     drivers={data.drivers}
                     activeDrivers={activeDrivers}
                     onAssign={(driverId) => assignDriver(selectedLocation, driverId)}
+                    onEdit={(details) => editLocation(selectedLocation.id, details)}
                     onRemove={() => removeLocation(selectedLocation)}
                     onToggleSalt={() => updateLocation(selectedLocation.id, { needsSalt: !selectedLocation.needsSalt })}
                   />
@@ -1613,35 +1651,145 @@ function MetricCard({
   );
 }
 
-function AddLocationForm({
-  onAdd,
+function LocationForm({
+  initialLocation,
+  onSave,
   onCancel,
 }: {
-  onAdd: (location: NewLocationDetails) => void;
+  initialLocation?: PlowLocation;
+  onSave: (location: LocationFormValues) => Promise<void>;
   onCancel: () => void;
 }) {
-  const [name, setName] = useState('');
-  const [address, setAddress] = useState('');
-  const [latitude, setLatitude] = useState('39.0582');
-  const [longitude, setLongitude] = useState('-84.9019');
-  const [notes, setNotes] = useState('');
+  const [name, setName] = useState(initialLocation?.name ?? '');
+  const [address, setAddress] = useState(initialLocation?.address ?? '');
+  const [latitude, setLatitude] = useState(String(initialLocation?.latitude ?? 39.0582));
+  const [longitude, setLongitude] = useState(String(initialLocation?.longitude ?? -84.9019));
+  const [notes, setNotes] = useState(initialLocation?.notes ?? '');
+  const [imageUrl, setImageUrl] = useState(initialLocation?.imageUrl ?? null);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
+  const [formError, setFormError] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const [geocodeStatus, setGeocodeStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  const [geocodeError, setGeocodeError] = useState('');
+  const [isGeocoding, setIsGeocoding] = useState(false);
+  const resolvedAddress = useRef(initialLocation?.address.trim() ?? '');
+  const resolvedCoordinates = useRef({
+    latitude: initialLocation?.latitude ?? 39.0582,
+    longitude: initialLocation?.longitude ?? -84.9019,
+  });
+  const geocodeController = useRef<AbortController | null>(null);
+  const pendingGeocode = useRef<{ address: string; promise: Promise<GeoCoordinates> } | null>(null);
+  const imagePreviewUrl = filePreviewUrl ?? imageUrl;
 
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    onAdd({
-      name: name.trim(),
-      address: address.trim(),
-      latitude: Number(latitude),
-      longitude: Number(longitude),
-      notes: notes.trim(),
+  useEffect(() => {
+    if (!imageFile) {
+      setFilePreviewUrl(null);
+      return;
+    }
+
+    const previewUrl = URL.createObjectURL(imageFile);
+    setFilePreviewUrl(previewUrl);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [imageFile]);
+
+  useEffect(() => () => geocodeController.current?.abort(), []);
+
+  function resolveAddress(query: string): Promise<GeoCoordinates> {
+    const normalizedAddress = query.trim();
+    if (!normalizedAddress) {
+      return Promise.reject(new Error('Enter an address before looking up coordinates.'));
+    }
+    if (normalizedAddress === resolvedAddress.current) {
+      return Promise.resolve(resolvedCoordinates.current);
+    }
+    if (pendingGeocode.current?.address === normalizedAddress) {
+      return pendingGeocode.current.promise;
+    }
+
+    geocodeController.current?.abort();
+    const controller = new AbortController();
+    geocodeController.current = controller;
+    setIsGeocoding(true);
+    setGeocodeStatus('loading');
+    setGeocodeError('');
+
+    const promise = geocodeAddress(normalizedAddress, controller.signal)
+      .then((coordinates) => {
+        if (geocodeController.current !== controller) {
+          throw new DOMException('Address lookup canceled.', 'AbortError');
+        }
+        resolvedAddress.current = normalizedAddress;
+        resolvedCoordinates.current = coordinates;
+        setLatitude(String(coordinates.latitude));
+        setLongitude(String(coordinates.longitude));
+        setGeocodeStatus('success');
+        return coordinates;
+      })
+      .catch((error: unknown) => {
+        if (geocodeController.current === controller) {
+          setGeocodeStatus('error');
+          setGeocodeError(error instanceof Error ? error.message : 'Address lookup failed.');
+        }
+        throw error;
+      })
+      .finally(() => {
+        if (geocodeController.current === controller) {
+          geocodeController.current = null;
+          pendingGeocode.current = null;
+          setIsGeocoding(false);
+        }
+      });
+    pendingGeocode.current = { address: normalizedAddress, promise };
+    return promise;
+  }
+
+  function handleAddressBlur() {
+    if (!address.trim() || address.trim() === resolvedAddress.current) return;
+    void resolveAddress(address).catch((error: unknown) => {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) {
+        setGeocodeError(error instanceof Error ? error.message : 'Address lookup failed.');
+      }
     });
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setFormError('');
+    setIsSaving(true);
+    try {
+      const currentAddress = address.trim();
+      const coordinates = currentAddress === resolvedAddress.current
+        ? {
+            latitude: Number(latitude),
+            longitude: Number(longitude),
+          }
+        : await resolveAddress(currentAddress);
+      await onSave({
+        name: name.trim(),
+        address: currentAddress,
+        latitude: coordinates.latitude,
+        longitude: coordinates.longitude,
+        notes: notes.trim(),
+        imageUrl,
+        imageFile,
+      });
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Could not save this location.');
+    } finally {
+      setIsSaving(false);
+    }
   }
 
   return (
     <form onSubmit={handleSubmit} className="rounded-xl border border-line bg-white p-4 shadow-sm sm:p-5">
       <div className="mb-4">
-        <h3 className="text-sm font-bold text-navy">Add a service location</h3>
-        <p className="mt-1 text-xs text-slate-500">New locations start as unassigned. Set the map coordinates for its pin.</p>
+        <h3 className="text-sm font-bold text-navy">{initialLocation ? 'Edit service location' : 'Add a service location'}</h3>
+        <p className="mt-1 text-xs text-slate-500">
+          {initialLocation
+            ? 'Update its address, map pin, site notes, or reference image.'
+            : 'New locations start as unassigned. Set the address, map coordinates, and optional site image.'}
+        </p>
       </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
         <label className="block sm:col-span-1 lg:col-span-2">
@@ -1660,12 +1808,84 @@ function AddLocationForm({
           <input
             type="text"
             value={address}
-            onChange={(event) => setAddress(event.target.value)}
+            onChange={(event) => {
+              const nextAddress = event.target.value;
+              setAddress(nextAddress);
+              setFormError('');
+              if (pendingGeocode.current && pendingGeocode.current.address !== nextAddress.trim()) {
+                geocodeController.current?.abort();
+                geocodeController.current = null;
+                pendingGeocode.current = null;
+                setIsGeocoding(false);
+              }
+              setGeocodeStatus(nextAddress.trim() === resolvedAddress.current ? 'success' : 'idle');
+              setGeocodeError('');
+            }}
+            onBlur={handleAddressBlur}
             placeholder="Street address, Aurora, IN"
             required
             className="min-h-11 w-full rounded-lg border border-line px-3 text-sm outline-none focus:border-teal"
           />
+          <span
+            className={`mt-1 block text-[10px] ${geocodeError ? 'text-rose-700' : 'text-slate-500'}`}
+            aria-live="polite"
+            role={geocodeError ? 'alert' : undefined}
+          >
+            {isGeocoding
+              ? 'Finding coordinates...'
+              : geocodeError
+                ? geocodeError
+                : geocodeStatus === 'success'
+                  ? 'Coordinates updated from the address.'
+                  : 'Coordinates update when you leave this field. Address lookup uses OpenStreetMap.'}
+          </span>
         </label>
+        <div className="sm:col-span-2 lg:col-span-6">
+          <span className="mb-1.5 block text-[11px] font-bold text-slate-600">Location image</span>
+          <div className="flex flex-col gap-3 rounded-lg border border-dashed border-line bg-slate-50 p-3 sm:flex-row sm:items-center">
+            {imagePreviewUrl ? (
+              <img
+                src={imagePreviewUrl}
+                alt={`${name || 'Location'} site`}
+                className="h-28 w-full rounded-md object-cover sm:w-40"
+              />
+            ) : (
+              <div className="flex h-20 w-full items-center justify-center rounded-md bg-white text-slate-400 sm:w-40">
+                <ImagePlus size={25} />
+              </div>
+            )}
+            <div className="flex flex-1 flex-wrap items-center gap-2">
+              <label className="inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border border-line bg-white px-3 text-xs font-bold text-navy transition hover:bg-slate-100">
+                <ImagePlus size={15} />
+                {imagePreviewUrl ? 'Choose another image' : 'Choose image'}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="sr-only"
+                  onChange={(event) => {
+                    setImageFile(event.target.files?.[0] ?? null);
+                    setFormError('');
+                    event.target.value = '';
+                  }}
+                />
+              </label>
+              {imagePreviewUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImageFile(null);
+                    setImageUrl(null);
+                  }}
+                  className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-50"
+                >
+                  <X size={14} />
+                  Remove image
+                </button>
+              )}
+              <p className="w-full text-[11px] text-slate-500">JPG, PNG, or WebP; images are optimized before saving.</p>
+            </div>
+          </div>
+        </div>
         <label className="block">
           <span className="mb-1.5 block text-[11px] font-bold text-slate-600">Latitude</span>
           <input
@@ -1703,20 +1923,23 @@ function AddLocationForm({
           />
         </label>
       </div>
+      {formError && <p className="mt-3 text-xs font-semibold text-rose-700" role="alert">{formError}</p>}
       <div className="mt-4 flex flex-col-reverse justify-end gap-2 sm:flex-row">
         <button
           type="button"
           onClick={onCancel}
+          disabled={isSaving}
           className="min-h-11 rounded-lg border border-line px-4 text-sm font-bold text-slate-600 transition hover:bg-slate-50"
         >
           Cancel
         </button>
         <button
           type="submit"
-          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-teal px-4 text-sm font-bold text-white transition hover:bg-teal/90"
+          disabled={isSaving}
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-teal px-4 text-sm font-bold text-white transition hover:bg-teal/90 disabled:cursor-wait disabled:opacity-60"
         >
-          <Plus size={16} />
-          Save location
+          {initialLocation ? <Pencil size={15} /> : <Plus size={16} />}
+          {isSaving ? (isGeocoding ? 'Finding coordinates...' : 'Saving...') : initialLocation ? 'Save changes' : 'Save location'}
         </button>
       </div>
     </form>
@@ -2921,6 +3144,7 @@ function LocationDetails({
   drivers,
   activeDrivers,
   onAssign,
+  onEdit,
   onRemove,
   onToggleSalt,
 }: {
@@ -2928,15 +3152,31 @@ function LocationDetails({
   drivers: DispatchData['drivers'];
   activeDrivers: DispatchData['drivers'];
   onAssign: (driverId: string) => void;
+  onEdit: (details: LocationFormValues) => Promise<void>;
   onRemove: () => void;
   onToggleSalt: () => void;
 }) {
+  const [isEditing, setIsEditing] = useState(false);
   const status = STATUS_META[location.status];
+  const imageUrl = getLocationImageUrl(location);
   const driverToCall = drivers.find((driver) => driver.id === location.assignedDriverId);
   const driverOptions = [
     ...activeDrivers,
     ...drivers.filter((driver) => !driver.active && driver.id === location.assignedDriverId),
   ];
+
+  if (isEditing) {
+    return (
+      <LocationForm
+        initialLocation={location}
+        onSave={async (details) => {
+          await onEdit(details);
+          setIsEditing(false);
+        }}
+        onCancel={() => setIsEditing(false)}
+      />
+    );
+  }
 
   return (
     <div className="mt-4 rounded-xl border border-line bg-[#fbfcfd] p-4 sm:p-5">
@@ -2962,6 +3202,15 @@ function LocationDetails({
           </div>
         )}
       </div>
+      {imageUrl && (
+        <img
+          src={imageUrl}
+          alt={`${location.name} site plan`}
+          loading="lazy"
+          decoding="async"
+          className="mt-4 max-h-72 w-full rounded-lg border border-slate-200 bg-slate-50 object-contain"
+        />
+      )}
       <button
         type="button"
         onClick={onToggleSalt}
@@ -3004,14 +3253,24 @@ function LocationDetails({
         <p className="text-[11px] leading-relaxed text-slate-500">
           <span className="font-bold text-slate-600">Site note:</span> {location.notes || 'No site notes added.'}
         </p>
-        <button
-          type="button"
-          onClick={onRemove}
-          className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-rose-200 bg-white px-3.5 py-2.5 text-[11px] font-bold text-rose-700 transition hover:bg-rose-50"
-        >
-          <Trash2 size={14} />
-          Remove location
-        </button>
+        <div className="flex shrink-0 flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setIsEditing(true)}
+            className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-line bg-white px-3.5 py-2.5 text-[11px] font-bold text-navy transition hover:bg-slate-50"
+          >
+            <Pencil size={14} />
+            Edit location
+          </button>
+          <button
+            type="button"
+            onClick={onRemove}
+            className="inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-rose-200 bg-white px-3.5 py-2.5 text-[11px] font-bold text-rose-700 transition hover:bg-rose-50"
+          >
+            <Trash2 size={14} />
+            Remove location
+          </button>
+        </div>
       </div>
       {location.status === 'plowed' && location.plowedByDriverId && (
         <p className="mt-2 text-[10px] text-slate-400">
