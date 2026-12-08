@@ -51,7 +51,6 @@ import {
   applyRealtimeChange,
   flushPendingChanges,
   getPendingChangeCount,
-  getLocationImageSyncWarning,
   loadSupabaseDispatchData,
   saveDispatchChanges,
   subscribeToDispatchChanges,
@@ -394,7 +393,6 @@ function App() {
           if (!active) return;
           setData(loaded);
           if (loaded.locations.length > 0) setSelectedId(loaded.locations[0].id);
-          setSyncError(getLocationImageSyncWarning());
           setIsReady(true);
 
           const pending = getPendingChangeCount();
@@ -527,7 +525,7 @@ function App() {
       const pending = getPendingChangeCount();
       setPendingCount(pending);
       setSyncStatus(pending > 0 ? 'queued' : 'synced');
-      if (pending === 0) setSyncError(getLocationImageSyncWarning());
+      if (pending === 0) setSyncError('');
       setStorageError('');
     }).catch((error: unknown) => {
       try {
@@ -608,7 +606,7 @@ function App() {
       const pending = getPendingChangeCount();
       setPendingCount(pending);
       setSyncStatus(pending > 0 ? 'queued' : 'synced');
-      if (pending === 0) setSyncError(getLocationImageSyncWarning());
+      if (pending === 0) setSyncError('');
     } catch (error) {
       setSyncStatus('queued');
       setSyncError(error instanceof Error ? error.message : 'Some changes are still waiting to sync.');
@@ -630,7 +628,7 @@ function App() {
       const pending = getPendingChangeCount();
       setPendingCount(pending);
       setSyncStatus(pending > 0 ? 'queued' : 'synced');
-      setSyncError(getLocationImageSyncWarning());
+      setSyncError('');
       setStorageError('');
     } catch (error) {
       setSyncStatus('queued');

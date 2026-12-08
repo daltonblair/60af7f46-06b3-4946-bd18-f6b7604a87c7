@@ -86,12 +86,6 @@ const LOCATION_SELECT_WITHOUT_IMAGE =
   'id,name,address,latitude,longitude,status,needs_salt,assigned_driver_id,notes,plow_started_at,plowed_at,plowed_by_driver_id';
 let locationImageColumnAvailable: boolean | null = null;
 
-export function getLocationImageSyncWarning(): string {
-  return locationImageColumnAvailable === false
-    ? 'Cloud data is syncing, but location images will not sync until the location-image migration is applied in Supabase.'
-    : '';
-}
-
 function isMissingLocationImageColumn(error: { code?: string; message?: string; details?: string; hint?: string }): boolean {
   const message = [error.message, error.details, error.hint].filter(Boolean).join(' ').toLowerCase();
   return message.includes('image_url') && (
