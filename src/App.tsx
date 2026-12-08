@@ -1138,7 +1138,7 @@ function App() {
               <span className="text-teal">SNOW RESPONSE</span>
             </div>
             <h1 className="text-[27px] font-extrabold tracking-tight text-navy sm:text-[32px]">
-              {mainTab === 'history' ? 'Job history' : effectiveViewMode === 'driver' ? 'Driver stops' : 'Aurora dispatch'}
+              {mainTab === 'history' ? 'Job history' : effectiveViewMode === 'driver' ? 'Driver stops' : 'Snow Dispatch'}
             </h1>
             <p className="mt-1 text-sm text-slate-500">
               {mainTab === 'history'
@@ -1973,7 +1973,7 @@ function SupabaseSignIn({
         <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-navy text-white">
           <Snowflake size={25} />
         </div>
-        <h1 className="mt-5 text-2xl font-extrabold tracking-tight text-navy">Sign in to Aurora dispatch</h1>
+        <h1 className="mt-5 text-2xl font-extrabold tracking-tight text-navy">Sign in to Snow Dispatch</h1>
         <p className="mt-2 text-sm leading-relaxed text-slate-500">
           Use a Supabase account that an administrator configured as a dispatcher or linked to a driver roster entry.
         </p>
